@@ -3,7 +3,7 @@
 /* D1 데이터베이스 구조 (이미 만들어져 있어요. 새로 만들 때만 D1 Console에 붙여넣기)
 -- 앙스타 수다방 D1 데이터베이스 구조
 CREATE TABLE IF NOT EXISTS users(uid TEXT PRIMARY KEY, email TEXT, created_at INTEGER, banned INTEGER DEFAULT 0, prefs TEXT DEFAULT '{}');
-CREATE TABLE IF NOT EXISTS rooms(id TEXT PRIMARY KEY, title TEXT, cat TEXT, cp_l TEXT, cp_r TEXT, owner TEXT, created_at INTEGER, last_at INTEGER);
+CREATE TABLE IF NOT EXISTS rooms(id TEXT PRIMARY KEY, title TEXT, cat TEXT, cp_l TEXT, cp_r TEXT, owner TEXT, created_at INTEGER, last_at INTEGER, owner_ip TEXT);
 CREATE INDEX IF NOT EXISTS rooms_last ON rooms(last_at);
 CREATE TABLE IF NOT EXISTS room_nicks(room_id TEXT, uid TEXT, nick TEXT, PRIMARY KEY(room_id, uid), UNIQUE(room_id, nick));
 CREATE TABLE IF NOT EXISTS recent(uid TEXT, room_id TEXT, at INTEGER, PRIMARY KEY(uid, room_id));
@@ -236,10 +236,15 @@ async function api(req, env, url) {
       const hit = findCP(title);
       if (hit) return fail(`제목에 CP 언급(${hit})이 있어서 만들 수 없어요. CP 방은 #CP로, CP 트친은 #트친사귀기에서 CP를 골라 주세요.`);
     }
+    // 도배 방지: 한 사람은 3분에 방 하나 (휴대폰은 여러 사람이 같은 인터넷 주소를 쓰는 경우가 많아서 주소로는 막지 않음)
+    const ip = req.headers.get('cf-connecting-ip') || '';
+    const last = await env.DB.prepare('SELECT MAX(created_at) t FROM rooms WHERE owner=?').bind(uid).first();
+    const wait = Math.ceil(((last?.t || 0) + 180000 - Date.now()) / 1000);
+    if (wait > 0 && !admin) return fail(`방은 3분에 하나만 만들 수 있어요. ${wait >= 60 ? Math.floor(wait / 60) + '분 ' : ''}${wait % 60 ? (wait % 60) + '초 ' : ''}뒤에 다시 만들어 주세요.`);
     const recentCount = await env.DB.prepare('SELECT COUNT(*) c FROM rooms WHERE owner=? AND created_at>?').bind(uid, Date.now() - DAY).first();
-    if (recentCount.c >= 10) return fail('방은 하루에 10개까지 만들 수 있어요.');
+    if (recentCount.c >= 10 && !admin) return fail('방은 하루에 10개까지 만들 수 있어요.');
     const id = crypto.randomUUID().slice(0, 12), now = Date.now();
-    await env.DB.prepare('INSERT INTO rooms(id,title,cat,cp_l,cp_r,owner,created_at,last_at) VALUES(?,?,?,?,?,?,?,?)').bind(id, clean(title), cat, l, r, uid, now, now).run();
+    await env.DB.prepare('INSERT INTO rooms(id,title,cat,cp_l,cp_r,owner,created_at,last_at,owner_ip) VALUES(?,?,?,?,?,?,?,?,?)').bind(id, clean(title), cat, l, r, uid, now, now, ip).run();
     return json({ id, title: clean(title), cat, cp_l: l, cp_r: r, last_at: now });
   }
   // 채팅방 실시간 연결 (WebSocket) → Durable Object로 넘김
@@ -327,6 +332,18 @@ async function api(req, env, url) {
       }
       return json({ hot, low: r.results.length - hot.length, limit: REPORT_LIMIT });
     }
+    // 운영자 삭제: 채팅(m:방:번호), 질문(q:번호), 답변(a:번호), 방(r:방ID)
+    if (path === '/api/admin/delete' && method === 'POST') {
+      const t = String(body.target || '');
+      if ((m = t.match(/^m:([\w-]+):(\d+)$/))) await env.ROOMS.get(env.ROOMS.idFromName(m[1])).fetch(`https://do/delete?id=${m[2]}`, { method: 'POST' });
+      else if ((m = t.match(/^q:(\d+)$/))) await env.DB.batch([env.DB.prepare('DELETE FROM answers WHERE qid=?').bind(m[1]), env.DB.prepare('DELETE FROM questions WHERE id=?').bind(m[1])]);
+      else if ((m = t.match(/^a:(\d+)$/))) await env.DB.prepare('DELETE FROM answers WHERE id=?').bind(m[1]).run();
+      else if ((m = t.match(/^r:([\w-]+)$/))) {
+        await env.DB.batch([env.DB.prepare('DELETE FROM rooms WHERE id=?').bind(m[1]), env.DB.prepare('DELETE FROM recent WHERE room_id=?').bind(m[1])]);
+        await env.ROOMS.get(env.ROOMS.idFromName(m[1])).fetch('https://do/wipe', { method: 'POST' });
+      } else return fail('잘못된 요청이에요.');
+      return json({ ok: true });
+    }
     if (path === '/api/admin/resolve' && method === 'POST') {
       const { target, action } = body;
       if (!['hide', 'ok', 'ban'].includes(action)) return fail('잘못된 요청이에요.');
@@ -362,6 +379,18 @@ export class ChatRoom extends DurableObject {
     if (url.pathname === '/msg') {
       const r = this.sql.exec('SELECT * FROM messages WHERE id=?', Number(url.searchParams.get('id'))).toArray()[0];
       return r ? Response.json(r) : new Response('none', { status: 404 });
+    }
+    if (url.pathname === '/delete') {
+      const id = Number(url.searchParams.get('id'));
+      this.sql.exec('DELETE FROM messages WHERE id=?', id);
+      this.broadcast({ type: 'del', id });
+      return new Response('ok');
+    }
+    if (url.pathname === '/wipe') { // 방 삭제: 메시지 전부 지우고 접속자에게 알림
+      this.sql.exec('DELETE FROM messages');
+      this.broadcast({ type: 'gone' });
+      for (const ws of this.ctx.getWebSockets()) { try { ws.close(1000, 'room deleted'); } catch { } }
+      return new Response('ok');
     }
     if (url.pathname === '/hide') {
       const id = Number(url.searchParams.get('id'));

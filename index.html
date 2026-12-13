@@ -422,8 +422,24 @@ function enter(id) {
   $('app').dataset.v = 'detail';
   roomHeader(r); renderRooms(); renderMsgs(); updatePill(); connect();
 }
+function roomGone(id) {
+  rooms = rooms.filter(x => x.id !== id); recent = recent.filter(x => x.room_id !== id);
+  if (cur === id) { cur = null; if (ws) { ws.onclose = null; ws.close(); } $('rtitle').textContent = '삭제된 방이에요'; $('log').innerHTML = '<div class="sys">운영자가 이 방을 삭제했어요</div>'; $('app').dataset.v = 'list'; }
+  renderRooms(); updatePill();
+}
+$('rtitle').onclick = e => { const b = e.target.closest('[data-adel]'); if (b) adminDelete(b.dataset.adel); };
+async function adminDelete(t) {
+  const what = t[0] === 'r' ? '이 방을 통째로' : t[0] === 'q' ? '이 질문과 답변 전부를' : '이 글을';
+  if (!confirm(`${what} 삭제할까요? 되돌릴 수 없어요.`)) return;
+  try {
+    await api('/api/admin/delete', { method: 'POST', body: { target: t } });
+    if (t[0] === 'r') roomGone(t.slice(2));
+    else if (t[0] === 'q') { qdetail = null; qcur = null; $('qbody').innerHTML = '<div class="sys">질문을 삭제했어요</div>'; $('app').dataset.v = 'list'; loadQs(); }
+    else if (t[0] === 'a') { openQ(qdetail.id); loadQs(); }
+  } catch (e) { alert(e.message); }
+}
 function roomHeader(r) {
-  $('rtitle').innerHTML = `${esc(r.title)}<small>#${esc(r.cat)}${r.cp_l ? ' · ' + esc(r.cp_l) + ' × ' + esc(r.cp_r) : ''} · 공개 대화 · 채팅은 24시간 뒤 삭제${online ? ' · 지금 ' + online + '명' : ''}</small>`;
+  $('rtitle').innerHTML = `${esc(r.title)}${me?.admin ? ` <button class="sm" data-adel="r:${esc(r.id)}" style="min-height:26px;padding:0 8px;font-size:12px;background:#e0524f;color:#fff">방 삭제</button>` : ''}<small>#${esc(r.cat)}${r.cp_l ? ' · ' + esc(r.cp_l) + ' × ' + esc(r.cp_r) : ''} · 공개 대화 · 채팅은 24시간 뒤 삭제${online ? ' · 지금 ' + online + '명' : ''}</small>`;
 }
 function connect() {
   if (ws) { ws.onclose = null; ws.close(); }
@@ -434,12 +450,16 @@ function connect() {
     const d = JSON.parse(e.data);
     if (d.type === 'init') { roomMe = d.me; msgs = d.msgs; wsRetry = 0; updatePill(); renderMsgs(true); }
     if (d.type === 'msg') { msgs.push(d.msg); if (msgs.length > 300) msgs.shift(); renderMsgs(); }
+    if (d.type === 'del') { msgs = msgs.filter(x => x.id !== d.id); renderMsgs(); }
+    if (d.type === 'gone') { roomGone(id); return; }
     if (d.type === 'hide') { const m = msgs.find(x => x.id === d.id); if (m) { m.hidden = true; m.text = ''; renderMsgs(); } }
     if (d.type === 'error') $('warn').textContent = d.text;
     if (d.type === 'online') { online = d.n; const r = rooms.find(x => x.id === id); if (r) roomHeader(r); }
   };
   ws.onclose = () => { if (cur === id) setTimeout(() => { if (cur === id) connect(); }, Math.min(10000, 1000 * 2 ** wsRetry++)); };
 }
+// 운영자에게만 보이는 삭제 버튼
+const delBtn = t => me?.admin ? `<button data-adel="${esc(t)}" style="color:#e0524f;font-weight:700;min-height:24px;padding:0 6px;font-size:11px">삭제</button>` : '';
 const repBtn = (target) => reported.has(target) ? '<span style="font-size:11px;padding:0 5px">신고함</span>' : `<button data-rep="${esc(target)}">신고</button>`;
 const blkBtn = (aid, nick) => blocks.has(aid) ? `<button data-unblk="${esc(aid)}" style="color:var(--main);font-weight:700">차단 취소</button>` : `<button data-blk="${esc(aid)}" data-nick="${esc(nick)}">차단</button>`;
 function renderMsgs(toBottom) {
@@ -450,7 +470,7 @@ function renderMsgs(toBottom) {
     const mine = roomMe && m.aid === roomMe.aid, t = `m:${cur}:${m.id}`;
     const cpx = !mine && cpText(m.text), bl = !mine && blocks.has(m.aid);
     const body = m.hidden ? '운영자가 가린 메시지예요' : cpx ? '차단한 CP 언급이 있어 가려진 메시지예요' : esc(m.text);
-    return `<div class="msg${mine ? ' mine' : ''}${m.hidden || cpx ? ' hid' : ''}${bl ? ' blk' : ''}"><div class="who">${nk(m.nick)}${mine ? '' : repBtn(t) + blkBtn(m.aid, m.nick)}</div><div class="bub">${body}</div></div>`;
+    return `<div class="msg${mine ? ' mine' : ''}${m.hidden || cpx ? ' hid' : ''}${bl ? ' blk' : ''}"><div class="who">${nk(m.nick)}${mine ? '' : repBtn(t) + blkBtn(m.aid, m.nick)}${delBtn(t)}</div><div class="bub">${body}</div></div>`;
   }).join('') : '<div class="sys">아직 채팅이 없어요. 첫 메시지를 남겨 보세요</div>';
   if (near) log.scrollTop = log.scrollHeight;
 }
@@ -529,8 +549,8 @@ function renderQd() {
   if (!q) return;
   $('qtitle').innerHTML = `질문<small>${q.solved ? '해결된 질문이에요' : '답변을 기다리고 있어요'}</small>`;
   const qt = 'q:' + q.id;
-  $('qbody').innerHTML = `<div class="q"><div class="meta">${badge(q)}<span>${nk(q.nick)}${q.mine ? ' (나)' : ''} · ${ago(q.at)}</span>${q.mine ? '' : reported.has(qt) ? '<span>신고함</span>' : `<button class="sm" data-rep="${qt}" style="min-height:24px;padding:0 6px;font-weight:500;color:var(--mute)">신고</button>`}</div><h3>${esc(q.title)}</h3><p>${esc(q.body)}</p>${q.mine ? (q.solved ? '<button class="reopen" id="reopen">해결 취소</button>' : '<button class="solve" id="solve">해결됐어요</button>') : ''}</div>
-  <p class="ah">답변 ${q.answers.length}개</p>${q.answers.map(a => { const cpx = !a.mine && cpText(a.text), bl = !a.mine && blocks.has(a.aid); return `<div class="ans${cpx ? ' hid' : ''}${bl ? ' blk' : ''}"><div class="who">${nk(a.nick)}${a.mine ? ' (나)' : ''} · ${ago(a.at)}${a.mine ? '' : repBtn('a:' + a.id) + blkBtn(a.aid, a.nick)}</div><p>${cpx ? '차단한 CP 언급이 있어 가려진 답변이에요' : esc(a.text)}</p></div>`; }).join('') || '<div class="sys">아직 답변이 없어요. 첫 답변을 남겨 주세요</div>'}`;
+  $('qbody').innerHTML = `<div class="q"><div class="meta">${badge(q)}<span>${nk(q.nick)}${q.mine ? ' (나)' : ''} · ${ago(q.at)}</span>${q.mine ? '' : reported.has(qt) ? '<span>신고함</span>' : `<button class="sm" data-rep="${qt}" style="min-height:24px;padding:0 6px;font-weight:500;color:var(--mute)">신고</button>`}${delBtn(qt)}</div><h3>${esc(q.title)}</h3><p>${esc(q.body)}</p>${q.mine ? (q.solved ? '<button class="reopen" id="reopen">해결 취소</button>' : '<button class="solve" id="solve">해결됐어요</button>') : ''}</div>
+  <p class="ah">답변 ${q.answers.length}개</p>${q.answers.map(a => { const cpx = !a.mine && cpText(a.text), bl = !a.mine && blocks.has(a.aid); return `<div class="ans${cpx ? ' hid' : ''}${bl ? ' blk' : ''}"><div class="who">${nk(a.nick)}${a.mine ? ' (나)' : ''} · ${ago(a.at)}${a.mine ? '' : repBtn('a:' + a.id) + blkBtn(a.aid, a.nick)}${delBtn('a:' + a.id)}</div><p>${cpx ? '차단한 CP 언급이 있어 가려진 답변이에요' : esc(a.text)}</p></div>`; }).join('') || '<div class="sys">아직 답변이 없어요. 첫 답변을 남겨 주세요</div>'}`;
   const s = $('solve'), ro = $('reopen');
   if (s) s.onclick = async () => { await api(`/api/questions/${q.id}/solve`, { method: 'POST', body: {} }); await loadQs(); openQ(q.id); };
   if (ro) ro.onclick = async () => { await api(`/api/questions/${q.id}/reopen`, { method: 'POST', body: {} }); await loadQs(); openQ(q.id); };
@@ -555,6 +575,7 @@ $('af').onsubmit = async e => {
 // ───── 신고 · 차단 (채팅과 질문방 공통) ─────
 let pendRep = null, pendBlk = null;
 function onAct(e) {
+  const ad = e.target.closest('[data-adel]'); if (ad) { adminDelete(ad.dataset.adel); return; }
   const r = e.target.closest('[data-rep]'), b = e.target.closest('[data-blk]'), u = e.target.closest('[data-unblk]');
   if (u) { blocks.delete(u.dataset.unblk); reRender(); api('/api/blocks', { method: 'DELETE', body: { aid: u.dataset.unblk } }).catch(() => { }); return; }
   if (r) { pendRep = r.dataset.rep; $('reasons').innerHTML = REASONS.map((x, i) => `<label><input type="radio" name="why" value="${i}" ${i ? '' : 'checked'}> ${x}</label>`).join(''); $('rp').showModal(); }

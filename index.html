@@ -448,12 +448,18 @@ function enter(id) {
   $('app').dataset.v = 'detail';
   roomHeader(r); renderRooms(); renderMsgs(); updatePill(); connect();
 }
-function roomGone(id, reason) {
+function roomGone(id, reason, by) {
   rooms = rooms.filter(x => x.id !== id); recent = recent.filter(x => x.room_id !== id);
-  if (cur === id) { cur = null; if (ws) { ws.onclose = null; ws.close(); } $('rtitle').textContent = '삭제된 방이에요'; $('log').innerHTML = '<div class="sys">운영자가 이 방을 삭제했어요' + (reason ? `<br>사유: ${esc(reason)}` : '') + '</div>'; $('app').dataset.v = 'list'; }
+  if (cur === id) { cur = null; if (ws) { ws.onclose = null; ws.close(); } $('rtitle').textContent = '삭제된 방이에요'; $('log').innerHTML = '<div class="sys">' + (by === 'owner' ? '방을 만든 사람이 이 방을 삭제했어요' : '운영자가 이 방을 삭제했어요') + (reason ? `<br>사유: ${esc(reason)}` : '') + '</div>'; $('app').dataset.v = 'list'; }
   renderRooms(); updatePill();
 }
-$('rtitle').onclick = e => { const b = e.target.closest('[data-adel]'); if (b) adminDelete(b.dataset.adel); };
+$('rtitle').onclick = async e => {
+  const b = e.target.closest('[data-adel]'); if (b) return adminDelete(b.dataset.adel);
+  const o = e.target.closest('[data-odel]'); if (!o) return;
+  if (!confirm('내가 만든 이 방을 삭제할까요? 대화도 모두 사라지고 되돌릴 수 없어요.')) return;
+  try { await api('/api/rooms/' + encodeURIComponent(o.dataset.odel), { method: 'DELETE' }); roomGone(o.dataset.odel, '', 'owner'); }
+  catch (err) { alert(err.message); }
+};
 async function adminDelete(t) {
   const what = t[0] === 'r' ? '이 방을 통째로' : t[0] === 'q' ? '이 질문과 답변 전부를' : '이 글을';
   if (!confirm(`${what} 삭제할까요? 되돌릴 수 없어요.`)) return;
@@ -468,7 +474,7 @@ async function adminDelete(t) {
   } catch (e) { alert(e.message); }
 }
 function roomHeader(r) {
-  $('rtitle').innerHTML = `${esc(r.title)}${me?.admin ? ` <button class="sm" data-adel="r:${esc(r.id)}" style="min-height:26px;padding:0 8px;font-size:12px;background:#e0524f;color:#fff">방 삭제</button>` : ''}<small>#${esc(r.cat)}${r.cp_l ? ' · ' + esc(r.cp_l) + ' × ' + esc(r.cp_r) : ''} · 공개 대화 · 채팅은 24시간 뒤 삭제${online ? ' · 지금 ' + online + '명' : ''}</small>`;
+  $('rtitle').innerHTML = `${esc(r.title)}${!me?.admin && r.mine ? ` <button class="sm" data-odel="${esc(r.id)}" style="min-height:26px;padding:0 8px;font-size:12px;background:#e0524f;color:#fff">방 삭제</button>` : ''}${me?.admin ? ` <button class="sm" data-adel="r:${esc(r.id)}" style="min-height:26px;padding:0 8px;font-size:12px;background:#e0524f;color:#fff">방 삭제</button>` : ''}<small>#${esc(r.cat)}${r.cp_l ? ' · ' + esc(r.cp_l) + ' × ' + esc(r.cp_r) : ''} · 공개 대화 · 채팅은 24시간 뒤 삭제${online ? ' · 지금 ' + online + '명' : ''}</small>`;
 }
 function connect() {
   if (ws) { ws.onclose = null; ws.close(); }
@@ -480,7 +486,7 @@ function connect() {
     if (d.type === 'init') { roomMe = d.me; msgs = d.msgs; wsRetry = 0; updatePill(); renderMsgs(true); }
     if (d.type === 'msg') { msgs.push(d.msg); if (msgs.length > 300) msgs.shift(); renderMsgs(); }
     if (d.type === 'del') { msgs = msgs.filter(x => x.id !== d.id); renderMsgs(); }
-    if (d.type === 'gone') { roomGone(id, d.reason); return; }
+    if (d.type === 'gone') { roomGone(id, d.reason, d.by); return; }
     if (d.type === 'hide') { const m = msgs.find(x => x.id === d.id); if (m) { m.hidden = true; m.text = ''; renderMsgs(); } }
     if (d.type === 'error') $('warn').textContent = d.text;
     if (d.type === 'online') { online = d.n; const r = rooms.find(x => x.id === id); if (r) roomHeader(r); }

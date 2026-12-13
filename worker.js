@@ -221,7 +221,7 @@ async function api(req, env, url) {
 
   // 채팅방 목록 / 만들기
   if (path === '/api/rooms' && method === 'GET') {
-    const r = await env.DB.prepare('SELECT id,title,cat,cp_l,cp_r,last_at,created_at,pinned FROM rooms ORDER BY MAX(last_at, created_at) DESC LIMIT 200').all();
+    const r = await env.DB.prepare('SELECT id,title,cat,cp_l,cp_r,last_at,created_at,pinned,owner=? AS mine FROM rooms ORDER BY MAX(last_at, created_at) DESC LIMIT 200').bind(uid).all();
     return json(r.results);
   }
   if (path === '/api/rooms' && method === 'POST') {
@@ -249,7 +249,16 @@ async function api(req, env, url) {
     if (recentCount.c >= 10 && !admin) return fail('방은 하루에 10개까지 만들 수 있어요.');
     const id = crypto.randomUUID().slice(0, 12), now = Date.now();
     await env.DB.prepare('INSERT INTO rooms(id,title,cat,cp_l,cp_r,owner,created_at,last_at,owner_ip,pinned) VALUES(?,?,?,?,?,?,?,?,?,?)').bind(id, clean(title), cat, l, r, uid, now, now, ip, admin ? 1 : 0).run();
-    return json({ id, title: clean(title), cat, cp_l: l, cp_r: r, last_at: now, created_at: now, pinned: admin ? 1 : 0 });
+    return json({ id, title: clean(title), cat, cp_l: l, cp_r: r, last_at: now, created_at: now, pinned: admin ? 1 : 0, mine: 1 });
+  }
+  // 방 만든 사람이 자기 방 지우기
+  if ((m = path.match(/^\/api\/rooms\/([\w-]+)$/)) && method === 'DELETE') {
+    const room = await env.DB.prepare('SELECT owner FROM rooms WHERE id=?').bind(m[1]).first();
+    if (!room) return fail('없는 방이에요.', 404);
+    if (room.owner !== uid) return fail('방을 만든 사람만 지울 수 있어요.', 403);
+    await env.DB.batch([env.DB.prepare('DELETE FROM rooms WHERE id=?').bind(m[1]), env.DB.prepare('DELETE FROM recent WHERE room_id=?').bind(m[1])]);
+    await env.ROOMS.get(env.ROOMS.idFromName(m[1])).fetch('https://do/wipe?by=owner', { method: 'POST' });
+    return json({ ok: true });
   }
   // 채팅방 실시간 연결 (WebSocket) → Durable Object로 넘김
   if ((m = path.match(/^\/api\/rooms\/([\w-]+)\/ws$/))) {
@@ -392,7 +401,7 @@ export class ChatRoom extends DurableObject {
     }
     if (url.pathname === '/wipe') { // 방 삭제: 메시지 전부 지우고 접속자에게 알림
       this.sql.exec('DELETE FROM messages');
-      this.broadcast({ type: 'gone', reason: url.searchParams.get('reason') || '' });
+      this.broadcast({ type: 'gone', reason: url.searchParams.get('reason') || '', by: url.searchParams.get('by') || 'admin' });
       for (const ws of this.ctx.getWebSockets()) { try { ws.close(1000, 'room deleted'); } catch { } }
       return new Response('ok');
     }

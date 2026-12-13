@@ -1,5 +1,5 @@
 # 앙스타 수다방 — Cloudflare 설정
-name = "ansta-chat"
+name = "togerthertalk"
 main = "worker.js"
 compatibility_date = "2025-09-01"
 

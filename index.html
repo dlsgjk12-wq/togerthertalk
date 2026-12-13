@@ -123,7 +123,7 @@ nav button span{font-size:12px;color:var(--orange);margin-inline-start:4px}
 <section class="pane" id="paneChat">
   <div class="lst">
     <div class="srch"><input id="rq" type="search" placeholder="방 검색: 제목, 캐릭터, 토모하지·ㅌㅁㅎㅈ" aria-label="방 검색" autocomplete="off"></div>
-    <div class="tool"><div class="chips" id="chips"></div><button class="sm pri" id="makeBtn">＋ 방 만들기</button><button class="sm sec" id="cpBtn">CP 차단 <span id="cpCount"></span></button></div>
+    <div class="tool"><div class="chips" id="chips"></div><button class="sm pri" id="makeBtn">＋ 방 만들기</button><button class="sm sec" id="wdBtn">단어 차단 <span id="wdCount"></span></button><button class="sm sec" id="cpBtn">CP 차단 <span id="cpCount"></span></button></div>
     <ul class="items" id="rooms"></ul>
     <p class="foot">대화는 모두 공개되고, 채팅은 24시간 뒤 자동으로 사라져요. 전화번호·카톡 같은 연락처는 보낼 수 없고, 트위터(X) @아이디는 어느 방에서든 올릴 수 있어요.</p>
   </div>
@@ -199,6 +199,14 @@ dialog textarea{min-height:110px;resize:vertical}
   <p class="err" id="cperr"></p>
   <div class="row" style="margin-top:4px"><button class="ok">차단 추가</button></div>
   <ul class="blist" id="blist"></ul>
+  <div class="row"><button type="button" data-close>닫기</button></div>
+</form></dialog>
+<dialog id="wd"><form id="wdf">
+  <h3>단어 차단</h3>
+  <p class="mhint" style="margin:0 0 10px">등록한 단어가 들어간 채팅·답변·질문·방 제목이 <b>내 화면에서만</b> 가려져요. 띄어쓰기와 영어 대소문자는 신경 쓰지 않아도 돼요.</p>
+  <div style="display:flex;gap:6px"><input type="text" id="wdi" maxlength="20" placeholder="예: 스포, 메인스토리" autocomplete="off"><button class="sm pri" style="flex:none;min-height:44px;padding:0 16px">추가</button></div>
+  <p class="err" id="wderr"></p>
+  <ul class="blist" id="wlist"></ul>
   <div class="row"><button type="button" data-close>닫기</button></div>
 </form></dialog>
 <dialog id="ask"><form id="askf">
@@ -323,7 +331,11 @@ let cpBlocks = [], cpRes = [], blocks = new Set(), reported = new Set(), recent 
 const rebuild = () => { cpRes = cpBlocks.map(blockRe); };
 const cpText = t => cpRes.some(re => re.test(t));
 const cpHit = (l, r) => cpBlocks.some(b => (b.l === l && b.r === r) || (b.rev && b.l === r && b.r === l));
-const roomHidden = r => (r.cp_l && cpHit(r.cp_l, r.cp_r)) || cpText(r.title);
+// 개인 단어 차단: 띄어쓰기·대소문자 무시하고 포함되면 가림
+let words = [];
+const norm = t => String(t || '').toLowerCase().replace(/\s/g, '');
+const wordHit = t => { const n = norm(t); return words.some(w => n.includes(norm(w))); };
+const roomHidden = r => (r.cp_l && cpHit(r.cp_l, r.cp_r)) || cpText(r.title) || wordHit(r.title);
 
 // ───── 운영자 로그인: 주소 끝에 #admin 을 붙여 들어오면 코드 입력창이 떠요 ─────
 async function adminLogin() {
@@ -337,7 +349,7 @@ async function start() {
   try {
     me = await api('/api/me');
   } catch { return; }
-  cpBlocks = me.prefs.cpBlocks || []; rebuild();
+  cpBlocks = me.prefs.cpBlocks || []; rebuild(); words = me.prefs.words || []; $('wdCount').textContent = words.length || '';
   blocks = new Set(me.blocks); reported = new Set(me.reported); recent = me.recent;
   $('tabMod').hidden = !me.admin;
   updatePill();
@@ -383,7 +395,7 @@ function renderRooms() {
   $('rooms').innerHTML = (isRecent && list.length ? '<li style="display:grid"><button class="clear" data-clear>최근 기록 전체 지우기</button></li>' : '')
     + (list.length ? list.map(r => `<li${isRecent ? ' class="rl"' : ''}><button data-r="${esc(r.id)}" aria-current="${r.id === cur}">${tag(r)}<span class="t">${esc(r.title)}</span><span class="n">${r.last_at ? ago(r.last_at) : ''}</span>${sub(r)}</button>${isRecent ? `<button class="del" data-del="${esc(r.id)}" aria-label="최근 기록에서 지우기">✕</button>` : ''}</li>`).join('')
       : `<li class="empty">${isRecent ? '아직 채팅을 친 방이 없어요. 방에서 메시지를 보내면 여기에 남아요' : (q.trim() ? `'${esc(q.trim())}' 검색 결과가 없어요` : '보이는 방이 없어요. 직접 만들어 보세요!')}</li>`)
-    + (hid ? `<li class="empty">CP 차단으로 숨긴 방 ${hid}개</li>` : '');
+    + (hid ? `<li class="empty">CP·단어 차단으로 숨긴 방 ${hid}개</li>` : '');
   $('cpCount').textContent = cpBlocks.length || '';
 }
 // 닉네임마다 파스텔 색: 닉네임 글자로 색을 정해서, 같은 방에선 같은 색 · 다른 방(다른 닉네임)에선 다른 색
@@ -468,9 +480,9 @@ function renderMsgs(toBottom) {
   const live = msgs.filter(m => Date.now() - m.at < DAY);
   log.innerHTML = live.length ? live.map(m => {
     const mine = roomMe && m.aid === roomMe.aid, t = `m:${cur}:${m.id}`;
-    const cpx = !mine && cpText(m.text), bl = !mine && blocks.has(m.aid);
-    const body = m.hidden ? '운영자가 가린 메시지예요' : cpx ? '차단한 CP 언급이 있어 가려진 메시지예요' : esc(m.text);
-    return `<div class="msg${mine ? ' mine' : ''}${m.hidden || cpx ? ' hid' : ''}${bl ? ' blk' : ''}"><div class="who">${nk(m.nick)}${mine ? '' : repBtn(t) + blkBtn(m.aid, m.nick)}${delBtn(t)}</div><div class="bub">${body}</div></div>`;
+    const cpx = !mine && cpText(m.text), wx = !mine && wordHit(m.text), bl = !mine && blocks.has(m.aid);
+    const body = m.hidden ? '운영자가 가린 메시지예요' : cpx ? '차단한 CP 언급이 있어 가려진 메시지예요' : wx ? '차단한 단어가 있어 가려진 메시지예요' : esc(m.text);
+    return `<div class="msg${mine ? ' mine' : ''}${m.hidden || cpx || wx ? ' hid' : ''}${bl ? ' blk' : ''}"><div class="who">${nk(m.nick)}${mine ? '' : repBtn(t) + blkBtn(m.aid, m.nick)}${delBtn(t)}</div><div class="bub">${body}</div></div>`;
   }).join('') : '<div class="sys">아직 채팅이 없어요. 첫 메시지를 남겨 보세요</div>';
   if (near) log.scrollTop = log.scrollHeight;
 }
@@ -515,7 +527,21 @@ function preview() {
   $('pv').innerHTML = `같이 숨겨지는 표기 <b>${c.length + rc.length}가지</b><br>${esc(c.slice(0, 8).join(', '))} …${rc.length ? '<br>리버스: ' + esc(rc.slice(0, 6).join(', ')) + ' …' : ''}<br>띄어쓰기·x·×·/ 를 넣거나 초성으로 써도 숨겨져요`;
 }
 ['bl', 'br', 'brev'].forEach(id => $(id).onchange = preview);
-async function saveCp() { rebuild(); renderBlocks(); renderRooms(); renderMsgs(); renderQ(); renderQd(); await api('/api/prefs', { method: 'PUT', body: { cpBlocks } }).catch(() => { }); }
+// ───── 단어 차단 ─────
+function renderWords() {
+  $('wdCount').textContent = words.length || '';
+  $('wlist').innerHTML = words.map((w, i) => `<li><span>${esc(w)}</span><button type="button" data-wun="${i}">해제</button></li>`).join('') || '<li style="background:none;color:var(--mute)">아직 차단한 단어가 없어요</li>';
+}
+$('wdBtn').onclick = () => { $('wdf').reset(); $('wderr').textContent = ''; renderWords(); $('wd').showModal(); $('wdi').focus(); };
+$('wdf').onsubmit = e => {
+  e.preventDefault(); const w = $('wdi').value.trim(); $('wderr').textContent = '';
+  if (!w) return;
+  if (words.some(x => norm(x) === norm(w))) { $('wderr').textContent = '이미 차단한 단어예요.'; return; }
+  if (words.length >= 50) { $('wderr').textContent = '단어는 50개까지 등록할 수 있어요.'; return; }
+  words.push(w); $('wdi').value = ''; saveCp();
+};
+$('wlist').onclick = e => { const b = e.target.closest('[data-wun]'); if (b) { words.splice(+b.dataset.wun, 1); saveCp(); } };
+async function saveCp() { renderWords(); rebuild(); renderBlocks(); renderRooms(); renderMsgs(); renderQ(); renderQd(); await api('/api/prefs', { method: 'PUT', body: { cpBlocks, words } }).catch(() => { }); }
 $('cpBtn').onclick = () => { $('cpf').reset(); $('cperr').textContent = ''; preview(); renderBlocks(); $('cp').showModal(); };
 $('cpf').onsubmit = e => {
   e.preventDefault();
@@ -539,7 +565,7 @@ function renderQ() {
   const open = qs.filter(q => !q.solved).length;
   $('openCnt').textContent = open || '';
   $('qchips').innerHTML = [['전체', qs.length], ['미해결', open], ['해결', qs.length - open]].map(([c, n]) => `<button data-q="${c}" aria-pressed="${c === qf}">${c} ${n}</button>`).join('');
-  const list = sortedQs().filter(q => !cpText(q.title + ' ' + q.body));
+  const list = sortedQs().filter(q => !cpText(q.title + ' ' + q.body) && !wordHit(q.title + ' ' + q.body));
   $('qlist').innerHTML = list.length ? list.map(q => `<li><button data-qid="${q.id}" aria-current="${q.id === qcur}" class="${q.solved ? 'done' : ''}">${badge(q)}<span class="t">${esc(q.title)}</span><span class="n">답변 ${q.answers}</span><span class="s">${nk(q.nick)}${q.mine ? ' (나)' : ''} · ${ago(q.at)}</span></button></li>`).join('') : '<li class="empty">질문이 없어요</li>';
 }
 async function openQ(id) { qcur = id; try { qdetail = await api('/api/questions/' + id); } catch (e) { qdetail = null; $('qwarn').textContent = e.message; } renderQ(); renderQd(); }
@@ -550,7 +576,7 @@ function renderQd() {
   $('qtitle').innerHTML = `질문<small>${q.solved ? '해결된 질문이에요' : '답변을 기다리고 있어요'}</small>`;
   const qt = 'q:' + q.id;
   $('qbody').innerHTML = `<div class="q"><div class="meta">${badge(q)}<span>${nk(q.nick)}${q.mine ? ' (나)' : ''} · ${ago(q.at)}</span>${q.mine ? '' : reported.has(qt) ? '<span>신고함</span>' : `<button class="sm" data-rep="${qt}" style="min-height:24px;padding:0 6px;font-weight:500;color:var(--mute)">신고</button>`}${delBtn(qt)}</div><h3>${esc(q.title)}</h3><p>${esc(q.body)}</p>${q.mine ? (q.solved ? '<button class="reopen" id="reopen">해결 취소</button>' : '<button class="solve" id="solve">해결됐어요</button>') : ''}</div>
-  <p class="ah">답변 ${q.answers.length}개</p>${q.answers.map(a => { const cpx = !a.mine && cpText(a.text), bl = !a.mine && blocks.has(a.aid); return `<div class="ans${cpx ? ' hid' : ''}${bl ? ' blk' : ''}"><div class="who">${nk(a.nick)}${a.mine ? ' (나)' : ''} · ${ago(a.at)}${a.mine ? '' : repBtn('a:' + a.id) + blkBtn(a.aid, a.nick)}${delBtn('a:' + a.id)}</div><p>${cpx ? '차단한 CP 언급이 있어 가려진 답변이에요' : esc(a.text)}</p></div>`; }).join('') || '<div class="sys">아직 답변이 없어요. 첫 답변을 남겨 주세요</div>'}`;
+  <p class="ah">답변 ${q.answers.length}개</p>${q.answers.map(a => { const cpx = !a.mine && cpText(a.text), wx = !a.mine && wordHit(a.text), bl = !a.mine && blocks.has(a.aid); return `<div class="ans${cpx || wx ? ' hid' : ''}${bl ? ' blk' : ''}"><div class="who">${nk(a.nick)}${a.mine ? ' (나)' : ''} · ${ago(a.at)}${a.mine ? '' : repBtn('a:' + a.id) + blkBtn(a.aid, a.nick)}${delBtn('a:' + a.id)}</div><p>${cpx ? '차단한 CP 언급이 있어 가려진 답변이에요' : wx ? '차단한 단어가 있어 가려진 답변이에요' : esc(a.text)}</p></div>`; }).join('') || '<div class="sys">아직 답변이 없어요. 첫 답변을 남겨 주세요</div>'}`;
   const s = $('solve'), ro = $('reopen');
   if (s) s.onclick = async () => { await api(`/api/questions/${q.id}/solve`, { method: 'POST', body: {} }); await loadQs(); openQ(q.id); };
   if (ro) ro.onclick = async () => { await api(`/api/questions/${q.id}/reopen`, { method: 'POST', body: {} }); await loadQs(); openQ(q.id); };

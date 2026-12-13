@@ -200,7 +200,9 @@ async function api(req, env, url) {
   }
   if (path === '/api/prefs' && method === 'PUT') {
     const cpBlocks = (body.cpBlocks || []).filter(b => ALL_CHARS.includes(b.l) && ALL_CHARS.includes(b.r)).slice(0, 50).map(b => ({ l: b.l, r: b.r, rev: !!b.rev }));
-    await env.DB.prepare('UPDATE users SET prefs=? WHERE uid=?').bind(JSON.stringify({ cpBlocks }), uid).run();
+    // 개인 단어 차단: 최대 50개, 한 단어 20자까지
+    const words = [...new Set((body.words || []).map(w => String(w).trim().slice(0, 20)).filter(Boolean))].slice(0, 50);
+    await env.DB.prepare('UPDATE users SET prefs=? WHERE uid=?').bind(JSON.stringify({ cpBlocks, words }), uid).run();
     return json({ ok: true });
   }
   if (path === '/api/recent' && method === 'DELETE') {

@@ -1,6 +1,98 @@
 // 앙스타 수다방 — Cloudflare Worker (API) + Durable Object (채팅방 실시간)
+// 화면은 index.html, 설정은 wrangler.toml
+/* D1 데이터베이스 구조 (이미 만들어져 있어요. 새로 만들 때만 D1 Console에 붙여넣기)
+-- 앙스타 수다방 D1 데이터베이스 구조
+CREATE TABLE IF NOT EXISTS users(uid TEXT PRIMARY KEY, email TEXT, created_at INTEGER, banned INTEGER DEFAULT 0, prefs TEXT DEFAULT '{}');
+CREATE TABLE IF NOT EXISTS rooms(id TEXT PRIMARY KEY, title TEXT, cat TEXT, cp_l TEXT, cp_r TEXT, owner TEXT, created_at INTEGER, last_at INTEGER);
+CREATE INDEX IF NOT EXISTS rooms_last ON rooms(last_at);
+CREATE TABLE IF NOT EXISTS room_nicks(room_id TEXT, uid TEXT, nick TEXT, PRIMARY KEY(room_id, uid), UNIQUE(room_id, nick));
+CREATE TABLE IF NOT EXISTS recent(uid TEXT, room_id TEXT, at INTEGER, PRIMARY KEY(uid, room_id));
+CREATE TABLE IF NOT EXISTS blocks(uid TEXT, aid TEXT, PRIMARY KEY(uid, aid));
+CREATE TABLE IF NOT EXISTS questions(id INTEGER PRIMARY KEY AUTOINCREMENT, uid TEXT, nick TEXT, title TEXT, body TEXT, at INTEGER, solved INTEGER DEFAULT 0, solved_at INTEGER, hidden INTEGER DEFAULT 0);
+CREATE TABLE IF NOT EXISTS answers(id INTEGER PRIMARY KEY AUTOINCREMENT, qid INTEGER, uid TEXT, nick TEXT, text TEXT, at INTEGER, hidden INTEGER DEFAULT 0);
+CREATE INDEX IF NOT EXISTS answers_q ON answers(qid);
+CREATE TABLE IF NOT EXISTS reports(target TEXT, reporter TEXT, author TEXT, reason TEXT, snapshot TEXT, place TEXT, at INTEGER, PRIMARY KEY(target, reporter));
+CREATE INDEX IF NOT EXISTS reports_author ON reports(author);
+CREATE TABLE IF NOT EXISTS mod_done(target TEXT PRIMARY KEY, action TEXT, at INTEGER);
+
+-- 처음 열었을 때 보이는 기본 방
+INSERT OR IGNORE INTO rooms(id,title,cat,owner,created_at,last_at) VALUES
+ ('free-talk','자유 수다방','잡담','system',0,0),
+ ('story-talk','스토리 감상 나눠요','잡담','system',0,0),
+ ('twt-friends','같이 트친해요','트친사귀기','system',0,0);
+CREATE TABLE IF NOT EXISTS settings(k TEXT PRIMARY KEY, v TEXT);
+*/
 import { DurableObject } from 'cloudflare:workers';
-import { findCP, contactError, clean, CATS, ALL_CHARS } from './public/cp.js';
+import HTML from './index.html';
+
+// ───── 캐릭터 목록 · CP 인식 (index.html에도 같은 코드가 있어요) ─────
+// 캐릭터 목록 + CP 표기(줄임말·초성) 인식. 서버와 화면이 같이 씀
+const UNITS = [
+ ['fine',['텐쇼인 에이치','히비키 와타루','히메미야 토리','후시미 유즈루']],
+ ['Trickstar',['히다카 호쿠토','아케호시 스바루','유우키 마코토','이사라 마오']],
+ ['유성대',['모리사와 치아키','신카이 카나타','나구모 테토라','타카미네 미도리','센고쿠 시노부']],
+ ['ALKALOID',['아마기 히이로','시라토리 아이라','아야세 마요이','카제하야 타츠미']],
+ ['Eden',['란 나기사','토모에 히요리','사에구사 이바라','사자나미 쥰']],
+ ['Valkyrie',['이츠키 슈','카게히라 미카']],
+ ['2wink',['아오이 히나타','아오이 유우타']],
+ ['Crazy:B',['아마기 린네','HiMERU','오우카와 코하쿠','시이나 니키']],
+ ['UNDEAD',['사쿠마 레이','하카제 카오루','오가미 코가','오토가리 아도니스']],
+ ['Ra*bits',['니토 나즈나','마시로 토모야','텐마 미츠루','시노 하지메']],
+ ['홍월',['하스미 케이토','키류 쿠로','칸자키 소마','타키 이부키']],
+ ['Knights',['츠키나가 레오','스오우 츠카사','세나 이즈미','사쿠마 리츠','나루카미 아라시']],
+ ['Switch',['사카사키 나츠메','아오바 츠무기','하루카와 소라']],
+ ['MaM',['미케지마 마다라']],
+ ['Special for Princess!',['에스','칸나','유메','라이카']],
+ ['MELLOW DEAR US',['코지카 쥬이스','마도카 노조미','쿠온 마슈','츠즈라 치토세']],
+ ['J&A',['사가미 진','쿠누기 아키오미']],
+ ['그 외 NPC',['안즈','세이야','게이트키퍼','나이스']],
+];
+const FAM = {}, famCount = {};
+UNITS.forEach(([, cs]) => cs.forEach(c => { const p = c.split(' '); if (p.length > 1) { FAM[p[1]] = p[0]; famCount[p[0]] = (famCount[p[0]] || 0) + 1; } }));
+const given = n => n.includes(' ') ? n.split(' ').pop() : n;
+const ALL_CHARS = UNITS.flatMap(([, cs]) => cs.map(given));
+
+const EXTRA = { 'HiMERU': ['히메루', '메루'] };
+const CHO = 'ㄱㄲㄴㄷㄸㄹㅁㅂㅃㅅㅆㅇㅈㅉㅊㅋㅌㅍㅎ';
+const cho = w => { let o = ''; for (const c of w) { const k = c.charCodeAt(0) - 0xAC00; if (k < 0 || k > 11171) return null; o += CHO[k / 588 | 0]; } return o; };
+const CHO_SKIP = new Set(['ㅇㅋ', 'ㄱㅅ', 'ㅈㅅ', 'ㅎㅇ', 'ㄹㅇ', 'ㅇㄷ', 'ㄴㄴ']);
+const two = w => { const ch = [...w]; return ch.length >= 3 ? ch.slice(0, 2).join('') : null; };
+
+// 한 캐릭터를 부르는 여러 표기: 이름, 성, 앞 두 글자, 성+이름, 초성
+function aliases(name) {
+  const g = given(name), f = FAM[g], s = new Set([g, two(g)]);
+  if (f) { s.add(f + g); if (famCount[f] === 1) { s.add(f); s.add(two(f)); } } // 형제처럼 성이 같으면 성만으로는 안 잡음
+  (EXTRA[g] || []).forEach(a => s.add(a));
+  [...s].forEach(a => { if (!a || [...a].length < 2) return; const c = cho(a); if (c && !CHO_SKIP.has(c) && !/^(.)\1+$/.test(c)) s.add(c); });
+  return [...s].filter(Boolean).sort((a, b) => b.length - a.length);
+}
+const reEsc = s => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+const SEP = '\\s*(?:[x×X*/&＆+]|와|랑|하고)?\\s*';
+function combos(l, r) { const o = []; aliases(l).forEach(a => aliases(r).forEach(b => o.push(a + b))); return [...new Set(o)].sort((a, b) => a.length - b.length); }
+function blockRe(b) {
+  const L = aliases(b.l).map(reEsc).join('|'), R = aliases(b.r).map(reEsc).join('|');
+  const p = [`(?:${L})${SEP}(?:${R})`]; if (b.rev) p.push(`(?:${R})${SEP}(?:${L})`);
+  return new RegExp(p.join('|'), 'i');
+}
+
+// 제목 속 CP 언급: 서로 다른 두 캐릭터 이름이 붙어 있거나 x·×·/ 등으로 이어진 경우
+const OWN = {};
+ALL_CHARS.forEach(g => aliases(g).forEach(a => { const k = a.toLowerCase(); (OWN[k] || (OWN[k] = new Set())).add(g); }));
+const ALLA = Object.keys(OWN).sort((a, b) => b.length - a.length).map(reEsc).join('|');
+const pairRe = new RegExp(`(${ALLA})(?:\\s*[x×X*/&＆+]\\s*)?(${ALLA})`, 'gi');
+function findCP(t) {
+  const w = t.match(/cp|커플링|컾/i); if (w) return w[0];
+  for (const m of t.matchAll(pairRe)) { const A = OWN[m[1].toLowerCase()], B = OWN[m[2].toLowerCase()]; if (A && B && [...A].some(x => [...B].some(y => x !== y))) return m[0]; }
+  return null;
+}
+
+// 공통 글 검사: 연락처 차단, 욕설 가리기
+const CONTACT = /(01[016789][-\s.]?\d{3,4}[-\s.]?\d{4})|(카톡|카카오\s*아이디|오픈\s*채팅|open\.kakao|텔레그램|텔레\s*아이디|라인\s*아이디|디스코드\s*아이디)/i;
+const BANNED = ['시발', '씨발', '병신', '조건만남', '섹스'];
+const contactError = v => CONTACT.test(v) ? '전화번호나 메신저 연락처는 보낼 수 없어요. 트위터(X) @아이디는 올릴 수 있어요.' : '';
+const clean = t => { BANNED.forEach(w => { t = t.split(w).join('*'.repeat(w.length)); }); return t; };
+const CATS = ['잡담', '트친사귀기', 'CP'];
+
 
 const DAY = 24 * 60 * 60 * 1000;
 const REPORT_LIMIT = 3; // 서로 다른 사람의 신고가 이만큼 쌓이면 운영자에게 올라감
@@ -19,30 +111,9 @@ async function hmac(secret, text) {
 // 화면에 보이는 작성자 표시용 ID. 방마다 달라서 다른 방의 같은 사람과 연결되지 않음
 const authorId = (env, uid, scope) => hmac(env.SESSION_SECRET, 'aid|' + uid + '|' + scope).then(s => s.slice(0, 16));
 
-// ───────── 로그인 (Google) ─────────
-let certCache = { at: 0, keys: [] };
-async function googleKeys() {
-  if (Date.now() - certCache.at < 3600e3 && certCache.keys.length) return certCache.keys;
-  const r = await fetch('https://www.googleapis.com/oauth2/v3/certs');
-  certCache = { at: Date.now(), keys: (await r.json()).keys };
-  return certCache.keys;
-}
-async function verifyGoogle(token, clientId) {
-  const [h, p, sig] = token.split('.');
-  const header = JSON.parse(new TextDecoder().decode(b64uDecode(h)));
-  const payload = JSON.parse(new TextDecoder().decode(b64uDecode(p)));
-  const jwk = (await googleKeys()).find(k => k.kid === header.kid);
-  if (!jwk || header.alg !== 'RS256') throw new Error('bad key');
-  const key = await crypto.subtle.importKey('jwk', jwk, { name: 'RSASSA-PKCS1-v1_5', hash: 'SHA-256' }, false, ['verify']);
-  const ok = await crypto.subtle.verify('RSASSA-PKCS1-v1_5', key, b64uDecode(sig), enc.encode(h + '.' + p));
-  if (!ok) throw new Error('bad signature');
-  if (!['accounts.google.com', 'https://accounts.google.com'].includes(payload.iss)) throw new Error('bad issuer');
-  if (payload.aud !== clientId) throw new Error('bad audience');
-  if (payload.exp * 1000 < Date.now()) throw new Error('expired');
-  return payload;
-}
-async function makeSession(env, uid, email) {
-  const body = b64u(enc.encode(JSON.stringify({ uid, email, exp: Date.now() + 30 * DAY })));
+// ───────── 익명 로그인 (토큰은 브라우저에 저장) ─────────
+async function makeSession(env, uid, admin = false) {
+  const body = b64u(enc.encode(JSON.stringify({ uid, admin, exp: Date.now() + 365 * DAY })));
   return body + '.' + await hmac(env.SESSION_SECRET, body);
 }
 async function readSession(env, token) {
@@ -52,7 +123,6 @@ async function readSession(env, token) {
   const s = JSON.parse(new TextDecoder().decode(b64uDecode(body)));
   return s.exp > Date.now() ? s : null;
 }
-const isAdmin = (env, s) => (env.ADMIN_EMAILS || '').split(',').map(x => x.trim().toLowerCase()).filter(Boolean).includes((s.email || '').toLowerCase());
 
 // ───────── 방별 닉네임: 한 번 정해지면 고정, 같은 방 안에서 중복 없음 ─────────
 const ADJ = ['반짝이는', '졸린', '두근두근', '몽글몽글', '씩씩한', '느긋한', '수줍은', '신난', '말랑한', '새벽의', '포근한', '상큼한', '빛나는', '조용한', '용감한', '산뜻한'];
@@ -75,7 +145,7 @@ async function nickFor(env, roomId, uid) {
 export default {
   async fetch(req, env) {
     const url = new URL(req.url);
-    if (!url.pathname.startsWith('/api/')) return env.ASSETS.fetch(req);
+    if (!url.pathname.startsWith('/api/')) return new Response(HTML, { headers: { 'content-type': 'text/html; charset=utf-8' } });
     try { return await api(req, env, url); }
     catch (e) { console.error(e); return fail('서버 오류가 났어요. 잠시 후 다시 시도해 주세요.', 500); }
   },
@@ -83,27 +153,27 @@ export default {
 
 async function api(req, env, url) {
   const path = url.pathname, method = req.method;
-  if (path === '/api/config') return json({ googleClientId: env.GOOGLE_CLIENT_ID });
-
-  if (path === '/api/login' && method === 'POST') {
-    const { credential } = await req.json();
-    let g; try { g = await verifyGoogle(credential, env.GOOGLE_CLIENT_ID); } catch { return fail('로그인을 확인하지 못했어요.', 401); }
-    const uid = 'g_' + g.sub;
-    await env.DB.prepare('INSERT INTO users(uid,email,created_at) VALUES(?,?,?) ON CONFLICT(uid) DO UPDATE SET email=excluded.email').bind(uid, g.email || '', Date.now()).run();
-    const user = await env.DB.prepare('SELECT banned FROM users WHERE uid=?').bind(uid).first();
-    if (user?.banned) return fail('이용이 정지된 계정이에요.', 403);
-    return json({ token: await makeSession(env, uid, g.email) });
+  if (path === '/api/guest' && method === 'POST') {
+    const uid = 'u_' + crypto.randomUUID().replace(/-/g, '');
+    await env.DB.prepare('INSERT INTO users(uid,email,created_at) VALUES(?,?,?)').bind(uid, '', Date.now()).run();
+    return json({ token: await makeSession(env, uid) });
   }
 
   const token = (req.headers.get('authorization') || '').replace(/^Bearer /, '') || url.searchParams.get('t');
   const s = await readSession(env, token);
   if (!s) return fail('로그인이 필요해요.', 401);
-  const uid = s.uid, admin = isAdmin(env, s);
+  const uid = s.uid, admin = s.admin === true;
   const banned = await env.DB.prepare('SELECT banned FROM users WHERE uid=?').bind(uid).first();
   if (!banned || banned.banned) return fail('이용이 정지된 계정이에요.', 403);
   const body = method === 'GET' ? {} : await req.json().catch(() => ({}));
   let m;
 
+  // 운영자 코드 확인 → 운영자 표시가 붙은 토큰을 새로 줌
+  if (path === '/api/admin-login' && method === 'POST') {
+    const row = await env.DB.prepare("SELECT v FROM settings WHERE k='admin_code'").first();
+    if (!row || String(body.code || '') !== row.v) return fail('코드가 맞지 않아요.', 403);
+    return json({ token: await makeSession(env, uid, true) });
+  }
   // 내 정보: 질문방 닉네임, 최근 참여, 차단 목록, CP 차단, 내가 신고한 글
   if (path === '/api/me') {
     const [recent, blocks, prefs, reported] = await Promise.all([

@@ -2,11 +2,14 @@
 name = "togerthertalk"
 main = "worker.js"
 compatibility_date = "2025-09-01"
+# 대시보드에 넣은 SESSION_SECRET이 배포할 때 지워지지 않게 해요 (비밀값은 여기 적지 않아요)
+keep_vars = true
 
-# public 폴더(index.html, app.js, cp.js)를 화면으로 같이 올려요
-[assets]
-directory = "./public"
-binding = "ASSETS"
+# index.html을 worker.js 안으로 불러와서 같이 보내요
+[[rules]]
+type = "Text"
+globs = ["**/*.html"]
+fallthrough = true
 
 [[d1_databases]]
 binding = "DB"
@@ -20,8 +23,3 @@ class_name = "ChatRoom"
 [[migrations]]
 tag = "v1"
 new_sqlite_classes = ["ChatRoom"]
-
-# GOOGLE_CLIENT_ID, ADMIN_EMAILS, SESSION_SECRET은 저장소가 공개라서 여기 적지 않고
-# Cloudflare 대시보드(Worker → Settings → Variables and Secrets)에 넣어요.
-# 아래 설정은 배포할 때 대시보드에 넣은 값이 지워지지 않게 해줘요.
-keep_vars = true

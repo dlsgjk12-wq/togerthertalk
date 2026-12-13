@@ -226,13 +226,15 @@ async function api(req, env, url) {
     if (!CATS.includes(cat)) return fail('카테고리를 골라 주세요.');
     const ce = contactError(title); if (ce) return fail(ce);
     let l = null, r = null;
-    if (cat === 'CP') {
+    // #CP 방은 CP 필수, #트친사귀기 방은 CP 선택 (CP 트친 구하기). CP를 고른 방은 CP 차단한 사람에게 숨겨짐
+    const withCp = cat === 'CP' || (cat === '트친사귀기' && (body.l || body.r));
+    if (withCp) {
       l = body.l; r = body.r;
-      if (!ALL_CHARS.includes(l) || !ALL_CHARS.includes(r)) return fail('CP 방은 왼·오 캐릭터를 모두 골라 주세요.');
+      if (!ALL_CHARS.includes(l) || !ALL_CHARS.includes(r)) return fail('왼·오 캐릭터를 모두 골라 주세요.');
       if (l === r) return fail('왼과 오는 서로 다른 캐릭터여야 해요.');
     } else {
       const hit = findCP(title);
-      if (hit) return fail(`제목에 CP 언급(${hit})이 있어서 만들 수 없어요. CP 방은 카테고리를 #CP로 골라 주세요.`);
+      if (hit) return fail(`제목에 CP 언급(${hit})이 있어서 만들 수 없어요. CP 방은 #CP로, CP 트친은 #트친사귀기에서 CP를 골라 주세요.`);
     }
     const recentCount = await env.DB.prepare('SELECT COUNT(*) c FROM rooms WHERE owner=? AND created_at>?').bind(uid, Date.now() - DAY).first();
     if (recentCount.c >= 10) return fail('방은 하루에 10개까지 만들 수 있어요.');

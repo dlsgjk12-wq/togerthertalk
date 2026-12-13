@@ -47,6 +47,9 @@ nav button span{font-size:12px;color:var(--orange);margin-inline-start:4px}
 .pri{background:var(--main);color:#fff}
 .sec{background:var(--card);border:1px solid var(--line)}
 .sec span{color:var(--pink)}
+.srch{padding:10px 12px 0}
+.srch input{width:100%;border:1px solid var(--line);border-radius:12px;padding:8px 14px;font-size:16px;background:var(--card);min-height:42px}
+.mhint{font-size:12px;color:var(--mute);margin:4px 0 0}
 .items{list-style:none;margin:0;padding:0 12px 12px;display:grid;gap:6px;overflow-y:auto;align-content:start}
 .items>li>button{width:100%;display:grid;grid-template-columns:auto minmax(0,1fr) auto;gap:4px 10px;align-items:center;text-align:start;background:var(--card);border:1px solid var(--line);border-radius:14px;padding:10px 12px}
 .items>li>button[aria-current=true]{border-color:var(--main);background:var(--mainSoft)}
@@ -117,6 +120,7 @@ nav button span{font-size:12px;color:var(--orange);margin-inline-start:4px}
 
 <section class="pane" id="paneChat">
   <div class="lst">
+    <div class="srch"><input id="rq" type="search" placeholder="방 검색: 제목, 캐릭터, 호쿠스바·ㅎㅋㅅㅂ" aria-label="방 검색" autocomplete="off"></div>
     <div class="tool"><div class="chips" id="chips"></div><button class="sm pri" id="makeBtn">＋ 방 만들기</button><button class="sm sec" id="cpBtn">CP 차단 <span id="cpCount"></span></button></div>
     <ul class="items" id="rooms"></ul>
     <p class="foot">대화는 모두 공개되고, 채팅은 24시간 뒤 자동으로 사라져요. 전화번호·카톡 같은 연락처는 보낼 수 없고, 트위터(X) @아이디는 어느 방에서든 올릴 수 있어요. 닉네임은 방마다 따로 정해지고 다시 들어와도 그대로예요. 다른 앱·브라우저나 시크릿 모드로 열면 새 닉네임이 돼요.</p>
@@ -178,9 +182,10 @@ dialog textarea{min-height:110px;resize:vertical}
 </style>
 <dialog id="mk"><form id="mkf">
   <h3>방 만들기</h3>
-  <label for="mt">방 제목</label><input type="text" id="mt" maxlength="30" placeholder="예: 이번 이벤트 같이 달려요">
+  <label for="mt">방 제목</label><input type="text" id="mt" maxlength="30" placeholder="예: 호쿠토 최애 트친 구해요">
+  <p class="mhint">제목에 캐릭터 이름을 제대로 적으면(예: 호쿠토, 스바루) 다른 사람이 검색으로 찾기 쉬워요.</p>
   <label for="mc">카테고리</label><select id="mc"></select>
-  <div id="mcp" hidden><div class="lr"><div><label for="ml">왼</label><select id="ml" class="cs"></select></div><span class="x">×</span><div><label for="mr">오</label><select id="mr" class="cs"></select></div></div></div>
+  <div id="mcp" hidden><p id="mcpHint" style="margin:10px 0 0;font-size:12px;color:var(--mute)"></p><div class="lr"><div><label for="ml">왼</label><select id="ml" class="cs"></select></div><span class="x">×</span><div><label for="mr">오</label><select id="mr" class="cs"></select></div></div></div>
   <p class="err" id="mkerr"></p>
   <div class="row"><button type="button" data-close>취소</button><button class="ok">만들기</button></div>
 </form></dialog>
@@ -367,16 +372,34 @@ function renderRooms() {
   const byId = Object.fromEntries(rooms.map(r => [r.id, r]));
   const inCat = isRecent ? recent.map(x => ({ ...(byId[x.room_id] || { id: x.room_id, title: x.title, cat: x.cat }), _at: x.at, _nick: x.nick }))
     : rooms.filter(r => filter === '전체' || r.cat === filter);
-  const list = inCat.filter(r => !roomHidden(r)), hid = inCat.length - list.length;
+  const q = $('rq').value;
+  const visible = inCat.filter(r => !roomHidden(r)), hid = inCat.length - visible.length;
+  const list = visible.filter(r => roomMatch(r, q));
   const tag = r => `<span class="tag" style="background:${(TAGC[r.cat] || TAGC['잡담'])[0]};color:${(TAGC[r.cat] || TAGC['잡담'])[1]}">#${esc(r.cat)}</span>`;
   const sub = r => isRecent ? `<span class="s">내 닉네임 ${esc(r._nick || '-')} · ${ago(r._at)} 채팅</span>`
     : r.cp_l ? `<span class="s">${esc(r.cp_l)} × ${esc(r.cp_r)}</span>` : '';
   $('rooms').innerHTML = (isRecent && list.length ? '<li style="display:grid"><button class="clear" data-clear>최근 기록 전체 지우기</button></li>' : '')
     + (list.length ? list.map(r => `<li${isRecent ? ' class="rl"' : ''}><button data-r="${esc(r.id)}" aria-current="${r.id === cur}">${tag(r)}<span class="t">${esc(r.title)}</span><span class="n">${r.last_at ? ago(r.last_at) : ''}</span>${sub(r)}</button>${isRecent ? `<button class="del" data-del="${esc(r.id)}" aria-label="최근 기록에서 지우기">✕</button>` : ''}</li>`).join('')
-      : `<li class="empty">${isRecent ? '아직 채팅을 친 방이 없어요. 방에서 메시지를 보내면 여기에 남아요' : '보이는 방이 없어요. 직접 만들어 보세요!'}</li>`)
+      : `<li class="empty">${isRecent ? '아직 채팅을 친 방이 없어요. 방에서 메시지를 보내면 여기에 남아요' : (q.trim() ? `'${esc(q.trim())}' 검색 결과가 없어요` : '보이는 방이 없어요. 직접 만들어 보세요!')}</li>`)
     + (hid ? `<li class="empty">CP 차단으로 숨긴 방 ${hid}개</li>` : '');
   $('cpCount').textContent = cpBlocks.length || '';
 }
+// 방 검색: 제목 글자, 카테고리, 캐릭터 이름·줄임말, CP 표기(호쿠스바·ㅎㅋㅅㅂ·호쿠토x스바루)로 찾기
+function roomMatch(r, q) {
+  q = q.trim().toLowerCase(); if (!q) return true;
+  const qn = q.replace(/\s/g, '');
+  if (r.title.toLowerCase().replace(/\s/g, '').includes(qn) || ('#' + r.cat).toLowerCase().includes(qn)) return true;
+  if (r.cp_l && blockRe({ l: r.cp_l, r: r.cp_r, rev: true }).test(q)) return true; // CP로 검색
+  // 캐릭터 하나로 검색 (호쿠토, 호쿠, 히다카, ㅎㅋ …) + 형제처럼 같은 성(사쿠마 → 레이·리츠)
+  const chars = new Set([...(OWN[qn] || []), ...Object.keys(FAM).filter(g => FAM[g] === qn)]);
+  for (const g of chars) {
+    if (r.cp_l === g || r.cp_r === g) return true;
+    const al = aliases(g).filter(a => [...a].length >= 2).map(reEsc);
+    if (al.length && new RegExp(al.join('|'), 'i').test(r.title)) return true;
+  }
+  return false;
+}
+$('rq').oninput = () => renderRooms();
 $('chips').onclick = e => { const b = e.target.closest('[data-c]'); if (b) { filter = b.dataset.c; if (filter === '최근') refreshMe(); renderRooms(); } };
 async function refreshMe() { try { const m = await api('/api/me'); recent = m.recent; renderRooms(); } catch { } }
 $('rooms').onclick = async e => {
@@ -440,12 +463,16 @@ $('f').onsubmit = e => {
 const charOpts = '<option value="">캐릭터 선택</option>' + UNITS.map(([u, cs]) => `<optgroup label="${esc(u)}">${cs.map(c => `<option>${esc(given(c))}</option>`).join('')}</optgroup>`).join('');
 document.querySelectorAll('.cs').forEach(s => s.innerHTML = charOpts);
 $('mc').innerHTML = CATS.map(c => `<option value="${c}">#${c}</option>`).join('');
-$('mc').onchange = () => { $('mcp').hidden = $('mc').value !== 'CP'; };
+$('mc').onchange = () => {
+  const c = $('mc').value; $('mcp').hidden = c === '잡담';
+  $('mcpHint').textContent = c === 'CP' ? 'CP 방은 왼·오 캐릭터를 꼭 골라 주세요.' : '같은 CP 트친을 구하면 골라 주세요 (선택). 이 CP를 차단한 사람에게는 방이 숨겨져요.';
+};
 $('makeBtn').onclick = () => { $('mkf').reset(); $('mcp').hidden = true; $('mkerr').textContent = ''; $('mk').showModal(); };
 $('mkf').onsubmit = async e => {
   e.preventDefault();
   const title = $('mt').value.trim(), cat = $('mc').value, l = $('ml').value, r = $('mr').value;
-  if (cat !== 'CP') { const hit = findCP(title); if (hit) { $('mkerr').textContent = `제목에 CP 언급(${hit})이 있어서 만들 수 없어요. CP 방은 카테고리를 #CP로 골라 주세요.`; return; } }
+  const withCp = cat === 'CP' || (cat === '트친사귀기' && (l || r));
+  if (!withCp) { const hit = findCP(title); if (hit) { $('mkerr').textContent = `제목에 CP 언급(${hit})이 있어서 만들 수 없어요. CP 방은 #CP로, CP 트친은 #트친사귀기에서 CP를 골라 주세요.`; return; } }
   try {
     const room = await api('/api/rooms', { method: 'POST', body: { title, cat, l, r } });
     rooms.unshift(room); $('mk').close(); filter = '전체'; enter(room.id);

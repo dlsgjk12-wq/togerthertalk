@@ -146,20 +146,30 @@ export default {
   async fetch(req, env) {
     const url = new URL(req.url);
     if (!url.pathname.startsWith('/api/')) return new Response(HTML, { headers: { 'content-type': 'text/html; charset=utf-8' } });
-    try { return await api(req, env, url); }
+    try {
+      const res = await api(req, env, url);
+      // 브라우저 저장소가 지워져도 같은 사람으로 이어지게, 토큰을 쿠키에도 1년간 저장
+      const tk = res.headers.get('x-set-token');
+      if (tk) { const r = new Response(res.body, res); r.headers.delete('x-set-token'); r.headers.append('set-cookie', `tk=${tk}; Path=/; Max-Age=31536000; HttpOnly; Secure; SameSite=Lax`); return r; }
+      return res;
+    }
     catch (e) { console.error(e); return fail('서버 오류가 났어요. 잠시 후 다시 시도해 주세요.', 500); }
   },
 };
 
 async function api(req, env, url) {
   const path = url.pathname, method = req.method;
+  const cookieTk = ((req.headers.get('cookie') || '').match(/(?:^|;\s*)tk=([^;]+)/) || [])[1];
   if (path === '/api/guest' && method === 'POST') {
+    // 쿠키에 예전 토큰이 남아 있으면 새로 만들지 않고 그대로 돌려줌 → 닉네임 유지
+    if (cookieTk && await readSession(env, cookieTk)) return json({ token: cookieTk });
     const uid = 'u_' + crypto.randomUUID().replace(/-/g, '');
     await env.DB.prepare('INSERT INTO users(uid,email,created_at) VALUES(?,?,?)').bind(uid, '', Date.now()).run();
-    return json({ token: await makeSession(env, uid) });
+    const t = await makeSession(env, uid);
+    const r = json({ token: t }); r.headers.set('x-set-token', t); return r;
   }
 
-  const token = (req.headers.get('authorization') || '').replace(/^Bearer /, '') || url.searchParams.get('t');
+  const token = (req.headers.get('authorization') || '').replace(/^Bearer /, '') || url.searchParams.get('t') || cookieTk;
   const s = await readSession(env, token);
   if (!s) return fail('로그인이 필요해요.', 401);
   const uid = s.uid, admin = s.admin === true;
@@ -183,8 +193,10 @@ async function api(req, env, url) {
       env.DB.prepare('SELECT prefs FROM users WHERE uid=?').bind(uid).first(),
       env.DB.prepare('SELECT target FROM reports WHERE reporter=?').bind(uid).all(),
     ]);
-    return json({ qnaNick: await nickFor(env, 'qna', uid), recent: recent.results, blocks: blocks.results.map(r => r.aid),
+    const meRes = json({ qnaNick: await nickFor(env, 'qna', uid), recent: recent.results, blocks: blocks.results.map(r => r.aid),
       prefs: JSON.parse(prefs?.prefs || '{}'), reported: reported.results.map(r => r.target), admin });
+    if (cookieTk !== token) meRes.headers.set('x-set-token', token); // 기존 사용자도 쿠키에 저장
+    return meRes;
   }
   if (path === '/api/prefs' && method === 'PUT') {
     const cpBlocks = (body.cpBlocks || []).filter(b => ALL_CHARS.includes(b.l) && ALL_CHARS.includes(b.r)).slice(0, 50).map(b => ({ l: b.l, r: b.r, rev: !!b.rev }));

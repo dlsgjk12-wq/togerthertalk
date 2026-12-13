@@ -219,7 +219,7 @@ async function api(req, env, url) {
 
   // 채팅방 목록 / 만들기
   if (path === '/api/rooms' && method === 'GET') {
-    const r = await env.DB.prepare('SELECT id,title,cat,cp_l,cp_r,last_at FROM rooms ORDER BY last_at DESC LIMIT 200').all();
+    const r = await env.DB.prepare('SELECT id,title,cat,cp_l,cp_r,last_at,created_at FROM rooms ORDER BY MAX(last_at, created_at) DESC LIMIT 200').all();
     return json(r.results);
   }
   if (path === '/api/rooms' && method === 'POST') {
@@ -247,7 +247,7 @@ async function api(req, env, url) {
     if (recentCount.c >= 10 && !admin) return fail('방은 하루에 10개까지 만들 수 있어요.');
     const id = crypto.randomUUID().slice(0, 12), now = Date.now();
     await env.DB.prepare('INSERT INTO rooms(id,title,cat,cp_l,cp_r,owner,created_at,last_at,owner_ip) VALUES(?,?,?,?,?,?,?,?,?)').bind(id, clean(title), cat, l, r, uid, now, now, ip).run();
-    return json({ id, title: clean(title), cat, cp_l: l, cp_r: r, last_at: now });
+    return json({ id, title: clean(title), cat, cp_l: l, cp_r: r, last_at: now, created_at: now });
   }
   // 채팅방 실시간 연결 (WebSocket) → Durable Object로 넘김
   if ((m = path.match(/^\/api\/rooms\/([\w-]+)\/ws$/))) {

@@ -47,7 +47,10 @@ nav button span{font-size:12px;color:var(--orange);margin-inline-start:4px}
 .pri{background:var(--main);color:#fff}
 .sec{background:var(--card);border:1px solid var(--line)}
 .sec span{color:var(--pink)}
-.srch{padding:10px 12px 0}
+.srch{padding:10px 12px 0;display:grid;gap:8px}
+.sort{display:flex;gap:4px;background:var(--soft);border:1px solid var(--line);border-radius:12px;padding:3px}
+.sort button{flex:1;min-height:32px;border-radius:9px;font-size:13px;font-weight:700;color:var(--mute)}
+.sort button[aria-pressed=true]{background:var(--card);color:var(--ink);box-shadow:0 1px 3px rgb(0 0 0/.08)}
 .srch input{width:100%;border:1px solid var(--line);border-radius:12px;padding:8px 14px;font-size:16px;background:var(--card);min-height:42px}
 .nk{display:inline-block;background:hsl(var(--h) 85% 86%);color:hsl(var(--h) 55% 24%);border-radius:999px;padding:1px 8px;font-weight:700;font-size:12px;line-height:1.5}
 .me .nk{font-size:13px}
@@ -122,7 +125,7 @@ nav button span{font-size:12px;color:var(--orange);margin-inline-start:4px}
 
 <section class="pane" id="paneChat">
   <div class="lst">
-    <div class="srch"><input id="rq" type="search" placeholder="방 검색: 제목, 캐릭터, 토모하지·ㅌㅁㅎㅈ" aria-label="방 검색" autocomplete="off"></div>
+    <div class="srch"><div class="sort" id="sort"><button data-s="new">방 최신순</button><button data-s="chat">채팅 최신순</button></div><input id="rq" type="search" placeholder="방 검색: 제목, 캐릭터, 토모하지·ㅌㅁㅎㅈ" aria-label="방 검색" autocomplete="off"></div>
     <div class="tool"><div class="chips" id="chips"></div><button class="sm pri" id="makeBtn">＋ 방 만들기</button><button class="sm sec" id="wdBtn">단어 차단 <span id="wdCount"></span></button><button class="sm sec" id="cpBtn">CP 차단 <span id="cpCount"></span></button></div>
     <ul class="items" id="rooms"></ul>
     <p class="foot">대화는 모두 공개되고, 채팅은 24시간 뒤 자동으로 사라져요. 전화번호·카톡 같은 연락처는 보낼 수 없고, 트위터(X) @아이디는 어느 방에서든 올릴 수 있어요.</p>
@@ -385,7 +388,8 @@ function renderRooms() {
   const isRecent = filter === '최근';
   const byId = Object.fromEntries(rooms.map(r => [r.id, r]));
   const inCat = isRecent ? recent.map(x => ({ ...(byId[x.room_id] || { id: x.room_id, title: x.title, cat: x.cat }), _at: x.at, _nick: x.nick }))
-    : rooms.filter(r => filter === '전체' || r.cat === filter);
+    : rooms.filter(r => filter === '전체' || r.cat === filter)
+        .sort((a, b) => sortMode === 'chat' ? (b.last_at || 0) - (a.last_at || 0) : (b.created_at || 0) - (a.created_at || 0));
   const q = $('rq').value;
   const visible = inCat.filter(r => !roomHidden(r)), hid = inCat.length - visible.length;
   const list = visible.filter(r => roomMatch(r, q));
@@ -417,6 +421,11 @@ function roomMatch(r, q) {
   return false;
 }
 $('rq').oninput = () => renderRooms();
+// 정렬: 방 최신순(기본, 새로 만든 방이 위) / 채팅 최신순(마지막 채팅이 올라온 방이 위). 고른 건 이 브라우저에 기억
+let sortMode = 'new'; try { sortMode = localStorage.getItem('sort') || 'new'; } catch { }
+const renderSort = () => document.querySelectorAll('#sort [data-s]').forEach(b => b.setAttribute('aria-pressed', b.dataset.s === sortMode));
+$('sort').onclick = e => { const b = e.target.closest('[data-s]'); if (!b) return; sortMode = b.dataset.s; try { localStorage.setItem('sort', sortMode); } catch { } renderSort(); renderRooms(); };
+renderSort();
 $('chips').onclick = e => { const b = e.target.closest('[data-c]'); if (b) { filter = b.dataset.c; if (filter === '최근') refreshMe(); renderRooms(); } };
 async function refreshMe() { try { const m = await api('/api/me'); recent = m.recent; renderRooms(); } catch { } }
 $('rooms').onclick = async e => {

@@ -23,7 +23,6 @@ INSERT OR IGNORE INTO rooms(id,title,cat,owner,created_at,last_at) VALUES
 CREATE TABLE IF NOT EXISTS settings(k TEXT PRIMARY KEY, v TEXT);
 */
 import { DurableObject } from 'cloudflare:workers';
-import HTML from './index.html';
 
 // ───── 캐릭터 목록 · CP 인식 (index.html에도 같은 코드가 있어요) ─────
 // 캐릭터 목록 + CP 표기(줄임말·초성) 인식. 서버와 화면이 같이 씀
@@ -147,7 +146,7 @@ async function nickFor(env, roomId, uid) {
 export default {
   async fetch(req, env) {
     const url = new URL(req.url);
-    if (!url.pathname.startsWith('/api/')) return new Response(HTML, { headers: { 'content-type': 'text/html; charset=utf-8' } });
+    if (!url.pathname.startsWith('/api/')) return env.ASSETS.fetch(req); // index.html은 정적 파일로 (무료·요청 수에 안 들어감)
     try {
       const res = await api(req, env, url);
       // 브라우저 저장소가 지워져도 같은 사람으로 이어지게, 토큰을 쿠키에도 1년간 저장
@@ -180,6 +179,14 @@ async function api(req, env, url) {
   const body = method === 'GET' ? {} : await req.json().catch(() => ({}));
   let m;
 
+  // 처음 열 때 필요한 정보(내 정보·방 목록·질문 목록)를 요청 한 번에
+  if (path === '/api/init') {
+    const sub = p => { const u = new URL(p, url); return api(new Request(u, { headers: req.headers }), env, u); };
+    const [meR, roomsR, qsR] = await Promise.all([sub('/api/me'), sub('/api/rooms'), sub('/api/questions')]);
+    const out = json({ me: await meR.json(), rooms: await roomsR.json(), questions: await qsR.json() });
+    const tk = meR.headers.get('x-set-token'); if (tk) out.headers.set('x-set-token', tk);
+    return out;
+  }
   // 운영자 코드 확인 → 운영자 표시가 붙은 토큰을 새로 줌
   if (path === '/api/admin-login' && method === 'POST') {
     const row = await env.DB.prepare("SELECT v FROM settings WHERE k='admin_code'").first();

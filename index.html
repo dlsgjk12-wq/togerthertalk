@@ -353,13 +353,13 @@ async function adminLogin() {
 
 async function start() {
   try {
-    me = await api('/api/me');
+    const init = await api('/api/init'); me = init.me; rooms = init.rooms; qs = init.questions;
   } catch { return; }
   cpBlocks = me.prefs.cpBlocks || []; rebuild(); words = me.prefs.words || []; $('wdCount').textContent = words.length || '';
   blocks = new Set(me.blocks); reported = new Set(me.reported); recent = me.recent;
   $('tabMod').hidden = !me.admin;
   updatePill();
-  await Promise.all([loadRooms(), loadQs()]);
+  renderRooms(); renderQ();
 }
 
 // ───── 탭 ─────
@@ -382,6 +382,9 @@ function updatePill() {
 }
 
 // ───── 채팅방 목록 ─────
+let wsPaused = false;
+// 다른 앱에 갔다가 돌아오면 그때 다시 연결
+document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible' && cur && wsPaused) { wsPaused = false; wsRetry = 0; connect(); } });
 async function loadRooms() { rooms = await api('/api/rooms'); renderRooms(); }
 function renderChips() {
   $('chips').innerHTML = ['최근', '전체', ...CATS].map(c => `<button data-c="${c}" aria-pressed="${c === filter}">${c === '전체' ? c : c === '최근' ? '최근 참여' : '#' + c}</button>`).join('');
@@ -491,7 +494,12 @@ function connect() {
     if (d.type === 'error') $('warn').textContent = d.text;
     if (d.type === 'online') { online = d.n; const r = rooms.find(x => x.id === id); if (r) roomHeader(r); }
   };
-  ws.onclose = () => { if (cur === id) setTimeout(() => { if (cur === id) connect(); }, Math.min(10000, 1000 * 2 ** wsRetry++)); };
+  // 끊기면 다시 연결하되, 화면을 보고 있을 때만 + 최대 30초 간격 + 6번까지 (요청 아끼기)
+  ws.onclose = () => {
+    if (cur !== id) return;
+    if (document.visibilityState !== 'visible' || wsRetry >= 6) { wsPaused = true; return; }
+    setTimeout(() => { if (cur === id && document.visibilityState === 'visible') connect(); else wsPaused = true; }, Math.min(30000, 2000 * 2 ** wsRetry++));
+  };
 }
 // 운영자에게만 보이는 삭제 버튼
 const delBtn = t => me?.admin ? `<button data-adel="${esc(t)}" style="color:#e0524f;font-weight:700;min-height:24px;padding:0 6px;font-size:11px">삭제</button>` : '';
@@ -516,7 +524,8 @@ $('f').onsubmit = e => {
   const err = contactError(v); if (err) { $('warn').textContent = err; return; }
   if (!ws || ws.readyState !== 1) { $('warn').textContent = '연결 중이에요. 잠시 후 다시 보내 주세요.'; return; }
   ws.send(JSON.stringify({ type: 'send', text: v })); $('inp').value = '';
-  setTimeout(refreshMe, 800);
+  // 최근 참여는 서버에 다시 묻지 않고 화면에서 바로 갱신 (요청 아끼기)
+  { const r = rooms.find(x => x.id === cur); recent = [{ room_id: cur, at: Date.now(), title: r?.title, cat: r?.cat, nick: roomMe?.nick }, ...recent.filter(x => x.room_id !== cur)]; }
 };
 
 // ───── 방 만들기 ─────

@@ -1,0 +1,7 @@
+# 정적 파일로 공개하지 않을 것 (index.html만 사이트로 보내요)
+.git
+node_modules
+.wrangler
+worker.js
+wrangler.toml
+.assetsignore

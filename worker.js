@@ -408,7 +408,10 @@ export class ChatRoom extends DurableObject {
     const [client, server] = Object.values(new WebSocketPair());
     this.ctx.acceptWebSocket(server);
     server.serializeAttachment({ ...me, last: 0 });
-    const msgs = this.sql.exec('SELECT * FROM messages WHERE at>? ORDER BY id DESC LIMIT 200', Date.now() - DAY).toArray().reverse();
+    // 최근 24시간 채팅 + 운영자 글(시간이 지나도 남음)
+    const recentMsgs = this.sql.exec('SELECT * FROM messages WHERE at>? ORDER BY id DESC LIMIT 200', Date.now() - DAY).toArray();
+    const adminMsgs = this.sql.exec('SELECT * FROM messages WHERE aid=? ORDER BY id DESC LIMIT 50', ADMIN_AID).toArray();
+    const seen = new Set(), msgs = [...recentMsgs, ...adminMsgs].filter(r => !seen.has(r.id) && seen.add(r.id)).sort((a, b) => a.id - b.id);
     server.send(JSON.stringify({ type: 'init', me: { nick: me.nick, aid: me.aid }, msgs: msgs.map(r => this.pub(r)) }));
     this.broadcast({ type: 'online', n: this.ctx.getWebSockets().length });
     return new Response(null, { status: 101, webSocket: client });
@@ -441,8 +444,9 @@ export class ChatRoom extends DurableObject {
 
   // 1시간마다 24시간 지난 메시지 삭제
   async alarm() {
-    this.sql.exec('DELETE FROM messages WHERE at<?', Date.now() - DAY);
-    const left = this.sql.exec('SELECT COUNT(*) c FROM messages').one().c;
+    // 운영자 글은 지우지 않아요
+    this.sql.exec('DELETE FROM messages WHERE at<? AND aid<>?', Date.now() - DAY, ADMIN_AID);
+    const left = this.sql.exec('SELECT COUNT(*) c FROM messages WHERE aid<>?', ADMIN_AID).one().c;
     if (left) await this.ctx.storage.setAlarm(Date.now() + 3600e3);
   }
 }

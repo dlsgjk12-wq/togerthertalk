@@ -494,7 +494,7 @@ const blkBtn = (aid, nick) => blocks.has(aid) ? `<button data-unblk="${esc(aid)}
 function renderMsgs(toBottom) {
   const log = $('log'), near = toBottom || log.scrollHeight - log.scrollTop - log.clientHeight < 80;
   if (!cur) return;
-  const live = msgs.filter(m => Date.now() - m.at < DAY);
+  const live = msgs.filter(m => Date.now() - m.at < DAY || m.aid === ADMIN_AID); // 운영자 글은 계속 보임
   log.innerHTML = live.length ? live.map(m => {
     const mine = roomMe && m.aid === roomMe.aid, t = `m:${cur}:${m.id}`;
     const cpx = !mine && cpText(m.text), wx = !mine && wordHit(m.text), bl = !mine && blocks.has(m.aid);

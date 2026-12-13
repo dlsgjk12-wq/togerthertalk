@@ -1,0 +1,27 @@
+# 앙스타 수다방 — Cloudflare 설정
+name = "ansta-chat"
+main = "worker.js"
+compatibility_date = "2025-09-01"
+
+# public 폴더(index.html, app.js, cp.js)를 화면으로 같이 올려요
+[assets]
+directory = "./public"
+binding = "ASSETS"
+
+[[d1_databases]]
+binding = "DB"
+database_name = "ansta-chat"
+database_id = "여기에-D1-데이터베이스-ID"   # Cloudflare에서 D1 만든 뒤 나오는 ID
+
+[[durable_objects.bindings]]
+name = "ROOMS"
+class_name = "ChatRoom"
+
+[[migrations]]
+tag = "v1"
+new_sqlite_classes = ["ChatRoom"]
+
+# GOOGLE_CLIENT_ID, ADMIN_EMAILS, SESSION_SECRET은 저장소가 공개라서 여기 적지 않고
+# Cloudflare 대시보드(Worker → Settings → Variables and Secrets)에 넣어요.
+# 아래 설정은 배포할 때 대시보드에 넣은 값이 지워지지 않게 해줘요.
+keep_vars = true

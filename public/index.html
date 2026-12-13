@@ -1,0 +1,235 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>앙스타 수다방</title>
+<meta name="description" content="앙스타 팬들이 공개 채팅방과 질문방에서 이야기하는 곳">
+<script src="https://accounts.google.com/gsi/client" async></script>
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/pretendard@1.3.9/dist/web/static/pretendard.min.css">
+<style>
+:root{color-scheme:light dark;--bg:light-dark(#f3f7fd,#0f1620);--card:light-dark(#ffffff,#18222e);--soft:light-dark(#f2f6fb,#1f2b3a);--ink:light-dark(#1f2d3d,#e8eef6);--mute:light-dark(#7b8a9c,#9aabbf);--line:light-dark(#e3ebf5,#2a3849);--main:light-dark(#3f9bdc,#5ab0ea);--mainSoft:light-dark(#e8f3fc,#1d3346);--pink:light-dark(#d9578a,#f48fb4);--green:light-dark(#22955a,#4fcf8a);--greenSoft:light-dark(#e5f6ec,#173a29);--orange:light-dark(#c9741f,#f0a860);--orangeSoft:light-dark(#fff1e0,#3b2a17)}
+:root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
+*{box-sizing:border-box;min-width:0}
+html,body{height:100%}
+body{margin:0;background:var(--bg);color:var(--ink);font:15px/1.5 Pretendard,"Noto Sans KR",system-ui,sans-serif;overflow-x:clip}
+button,input,select,textarea{font:inherit;color:inherit}
+button{cursor:pointer;border:0;background:none;min-height:40px}
+:focus-visible{outline:2px solid var(--main);outline-offset:2px}
+@media (prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important}}
+</style>
+</head>
+<body>
+<style>
+.app{display:grid;grid-template-rows:auto auto 1fr;height:100dvh;max-width:1240px;margin:0 auto;background:var(--bg)}
+header{display:flex;align-items:center;gap:10px;padding:10px 14px;background:var(--card)}
+.logo{width:34px;height:34px;border-radius:10px;background:var(--mainSoft);display:grid;place-items:center;flex:none}
+header h1{font-size:18px;font-weight:800;margin:0;flex:1 0 auto;white-space:nowrap}
+.me{flex:0 1 auto;min-width:0}
+@media(max-width:420px){header h1{font-size:16px}header{gap:8px;padding:10px}.out{padding:0 2px}}
+.me{display:flex;align-items:center;gap:6px;border:1px solid var(--line);border-radius:999px;padding:4px 10px;font-size:13px;color:var(--mute);overflow:hidden}
+.me b{color:var(--ink);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.me i{width:7px;height:7px;border-radius:50%;background:#f0a830;flex:none}
+.me.ok i{background:#3cc47c}
+nav{display:flex;gap:4px;padding:0 14px;background:var(--card);border-bottom:1px solid var(--line)}
+nav button{padding:0 14px;font-weight:700;color:var(--mute);border-bottom:2.5px solid transparent;border-radius:0;min-height:42px}
+nav button[aria-selected=true]{color:var(--ink);border-color:var(--main)}
+nav .contact{margin-inline-start:auto;align-self:center;font-size:13px;font-weight:600;color:var(--main);text-decoration:none;padding:8px 4px}
+nav button span{font-size:12px;color:var(--orange);margin-inline-start:4px}
+.pane{display:grid;grid-template-columns:minmax(0,340px) minmax(0,1fr);overflow:hidden}
+.pane[hidden]{display:none}
+@media(max-width:760px){.pane{grid-template-columns:minmax(0,1fr)}.app[data-v=detail] .lst{display:none}.app[data-v=list] .det{display:none}}
+.lst{display:flex;flex-direction:column;overflow:hidden;border-inline-end:1px solid var(--line)}
+.tool{display:flex;gap:6px;align-items:center;padding:10px 12px;flex-wrap:wrap}
+.chips{display:flex;gap:6px;overflow-x:auto;flex:1 1 220px;scrollbar-width:none}
+.chips button{flex:none;border:1px solid var(--line);background:var(--card);border-radius:999px;padding:0 12px;font-size:13px;font-weight:600;min-height:34px}
+.chips button[aria-pressed=true]{background:var(--ink);color:var(--bg);border-color:var(--ink)}
+.sm{display:inline-flex;align-items:center;gap:4px;border-radius:10px;padding:0 12px;font-size:13px;font-weight:700;min-height:34px;white-space:nowrap}
+.pri{background:var(--main);color:#fff}
+.sec{background:var(--card);border:1px solid var(--line)}
+.sec span{color:var(--pink)}
+.items{list-style:none;margin:0;padding:0 12px 12px;display:grid;gap:6px;overflow-y:auto;align-content:start}
+.items>li>button{width:100%;display:grid;grid-template-columns:auto minmax(0,1fr) auto;gap:4px 10px;align-items:center;text-align:start;background:var(--card);border:1px solid var(--line);border-radius:14px;padding:10px 12px}
+.items>li>button[aria-current=true]{border-color:var(--main);background:var(--mainSoft)}
+.items .t{font-weight:700;font-size:15px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.items .s{grid-column:2/4;font-size:12px;color:var(--mute);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.items .n{font-size:12px;color:var(--mute)}
+.tag{font-size:11px;font-weight:700;border-radius:999px;padding:2px 8px;white-space:nowrap}
+.done{opacity:.72}
+.empty{color:var(--mute);font-size:13px;text-align:center;padding:10px 0}
+.foot{font-size:12px;color:var(--mute);padding:8px 14px 12px;margin:0;border-top:1px solid var(--line)}
+.det{display:grid;grid-template-rows:auto 1fr auto auto;overflow:hidden;background:var(--card)}
+.top{display:flex;align-items:center;gap:8px;padding:10px 14px;border-bottom:1px solid var(--line)}
+.top h2{margin:0;font-size:16px;font-weight:800;line-height:1.3;flex:1}
+.top small{display:block;font-size:12px;font-weight:500;color:var(--mute)}
+.back{display:none;padding:0 8px;font-weight:700;font-size:18px}
+@media(max-width:760px){.back{display:block}}
+.log{overflow-y:auto;padding:14px;display:flex;flex-direction:column;gap:8px;background:var(--bg)}
+.msg{max-width:82%;display:flex;flex-direction:column;align-items:flex-start}
+.who{font-size:12px;color:var(--mute);display:flex;gap:2px;align-items:center;flex-wrap:wrap;font-weight:600}
+.who button{min-height:24px;padding:0 5px;color:var(--mute);font-size:11px;border-radius:6px;font-weight:500}
+.who button:hover{background:var(--line)}
+.bub{background:var(--card);border:1px solid var(--line);border-radius:4px 16px 16px 16px;padding:7px 12px;overflow-wrap:anywhere}
+.msg.mine{align-self:flex-end;align-items:flex-end}
+.msg.mine .bub{background:var(--main);color:#fff;border-color:transparent;border-radius:16px 4px 16px 16px}
+.sys{align-self:center;font-size:12px;color:var(--mute);background:var(--card);border:1px solid var(--line);border-radius:999px;padding:2px 10px;text-align:center}
+.hid .bub{font-style:italic;color:var(--mute)}
+.inp{display:flex;gap:6px;padding:10px 12px;border-top:1px solid var(--line);background:var(--card)}
+.inp input{flex:1;border:1px solid var(--line);border-radius:12px;padding:8px 14px;font-size:16px;background:var(--soft);min-height:42px}
+.inp button{background:var(--main);color:#fff;border-radius:12px;padding:0 16px;font-weight:700}
+.inp button:disabled,.inp input:disabled{opacity:.5}
+.warn{color:#e0524f;font-size:12px;padding:6px 16px;background:var(--card)}
+.warn:empty{display:none}
+.q{background:var(--card);border:1px solid var(--line);border-radius:14px;padding:14px}
+.q h3{margin:6px 0;font-size:17px;font-weight:800;line-height:1.35}
+.q p{margin:0;white-space:pre-wrap;overflow-wrap:anywhere}
+.meta{font-size:12px;color:var(--mute);display:flex;gap:6px;align-items:center;flex-wrap:wrap}
+.solve{margin-top:12px;width:100%;border-radius:12px;font-weight:700;background:var(--green);color:#fff}
+.reopen{margin-top:12px;width:100%;border-radius:12px;font-weight:600;background:var(--soft);color:var(--mute)}
+.ah{font-size:13px;font-weight:700;color:var(--mute);margin:6px 2px 0}
+.ans{background:var(--card);border:1px solid var(--line);border-radius:12px;padding:10px 12px}
+.ans p{margin:4px 0 0;overflow-wrap:anywhere}
+.ans.hid p{font-style:italic;color:var(--mute)}
+.pane.mod{grid-template-columns:minmax(0,1fr);overflow-y:auto}
+.modwrap{max-width:760px;width:100%;margin:0 auto;padding:16px}
+.modwrap h2{margin:0 0 4px;font-size:18px;font-weight:800}
+.mute{color:var(--mute);font-size:13px;margin:0 0 12px}
+.mlist{list-style:none;padding:0;margin:0;display:grid;gap:8px}
+.mlist li{background:var(--card);border:1px solid var(--line);border-radius:14px;padding:12px 14px}
+.mlist .cnt{font-weight:800;color:#e0524f}
+.mlist p{margin:6px 0;overflow-wrap:anywhere}
+.mlist .acts2{display:flex;gap:6px;flex-wrap:wrap}
+.mlist .acts2 button{min-height:34px;border-radius:10px;padding:0 12px;font-size:13px;font-weight:700;background:var(--soft)}
+.mlist .acts2 .hideb{background:#e0524f;color:#fff}
+.items>li.rl{display:flex;gap:6px}
+.items>li.rl>button:first-child{flex:1}
+.items>li>button.del{display:block;flex:none;width:40px;padding:0;color:var(--mute);font-size:16px}
+.clear{justify-self:end;font-size:12px;color:var(--mute);min-height:30px;padding:0 6px;text-decoration:underline}
+.blk .bub,.ans.blk p{filter:blur(5px);user-select:none;pointer-events:none}
+[hidden]{display:none!important}
+</style>
+<div class="login" id="login" hidden>
+  <div class="lbox">
+    <div class="logo" style="margin:0 auto 10px;width:52px;height:52px"><svg width="28" height="28" viewBox="0 0 24 24" aria-hidden="true"><path fill="none" stroke="#3f9bdc" stroke-width="2.2" stroke-linejoin="round" d="M12 2.8l2.7 5.9 6.4.6-4.8 4.3 1.4 6.4L12 16.7 6.3 20l1.4-6.4-4.8-4.3 6.4-.6z"/></svg></div>
+    <h2>앙스타 수다방</h2>
+    <p>Google 계정으로 로그인하면 들어갈 수 있어요.<br>이름과 이메일은 다른 사람에게 보이지 않고, 방마다 익명 닉네임이 정해져요.</p>
+    <div id="gbtn" style="display:flex;justify-content:center;min-height:44px"></div>
+    <p class="err" id="loginErr"></p>
+    <p class="small">모든 대화는 공개돼요. 채팅은 24시간 뒤 사라지고, 질문방 글은 남아요.</p>
+  </div>
+</div>
+<style>
+.login{position:fixed;inset:0;background:var(--bg);display:grid;place-items:center;padding:20px;z-index:20}
+.lbox{background:var(--card);border:1px solid var(--line);border-radius:22px;padding:28px 22px;max-width:380px;width:100%;text-align:center}
+.lbox h2{margin:0 0 8px;font-size:22px;font-weight:800}
+.lbox p{color:var(--mute);font-size:14px;margin:0 0 16px}
+.lbox .small{font-size:12px;margin:14px 0 0}
+.out{font-size:12px;color:var(--mute);min-height:30px;padding:0 6px}
+</style>
+<div class="app" id="app" data-v="list">
+<header>
+  <div class="logo"><svg width="20" height="20" viewBox="0 0 24 24" aria-hidden="true"><path fill="none" stroke="#3f9bdc" stroke-width="2.2" stroke-linejoin="round" d="M12 2.8l2.7 5.9 6.4.6-4.8 4.3 1.4 6.4L12 16.7 6.3 20l1.4-6.4-4.8-4.3 6.4-.6z"/></svg></div>
+  <h1>앙스타 수다방</h1>
+  <div class="me" id="mePill" title="방마다 닉네임이 따로 정해지고, 한 번 정해지면 바뀌지 않아요"><i></i><span id="nlabel">닉네임 받는 중…</span><b id="nick"></b></div><button class="out" id="logout">로그아웃</button>
+</header>
+<nav role="tablist"><button role="tab" id="tabChat" aria-selected="true">채팅방</button><button role="tab" id="tabQna" aria-selected="false">질문방<span id="openCnt"></span></button><button role="tab" id="tabMod" aria-selected="false" hidden>운영자<span id="modCnt"></span></button><a class="contact" href="https://spin-spin.com/bbong_bbong9?v=1797168384628" target="_blank" rel="noopener">문의하기 ↗</a></nav>
+
+<section class="pane" id="paneChat">
+  <div class="lst">
+    <div class="tool"><div class="chips" id="chips"></div><button class="sm pri" id="makeBtn">＋ 방 만들기</button><button class="sm sec" id="cpBtn">CP 차단 <span id="cpCount"></span></button></div>
+    <ul class="items" id="rooms"></ul>
+    <p class="foot">대화는 모두 공개되고, 채팅은 24시간 뒤 자동으로 사라져요. 전화번호·카톡 같은 연락처는 보낼 수 없고, 트위터(X) @아이디는 어느 방에서든 올릴 수 있어요.</p>
+  </div>
+  <div class="det">
+    <div class="top"><button class="back" data-back aria-label="목록으로">←</button><h2 id="rtitle">방을 골라 주세요</h2></div>
+    <div class="log" id="log" aria-live="polite"><div class="sys">왼쪽에서 방을 고르거나 직접 만들어 보세요</div></div>
+    <div class="warn" id="warn"></div>
+    <form class="inp" id="f"><input id="inp" maxlength="200" placeholder="메시지 입력" autocomplete="off" aria-label="메시지"><button id="send">보내기</button></form>
+  </div>
+</section>
+
+<section class="pane" id="paneQna" hidden>
+  <div class="lst">
+    <div class="tool"><div class="chips" id="qchips"></div><button class="sm pri" id="askBtn">＋ 질문하기</button></div>
+    <ul class="items" id="qlist"></ul>
+    <p class="foot">질문과 답변은 사라지지 않아요. 해결된 질문은 목록 맨 아래로 내려가요. 해결 버튼은 질문 작성자만 누를 수 있어요.</p>
+  </div>
+  <div class="det">
+    <div class="top"><button class="back" data-back aria-label="목록으로">←</button><h2 id="qtitle">질문을 골라 주세요</h2></div>
+    <div class="log" id="qbody"><div class="sys">궁금한 게 있으면 질문하기를 눌러 보세요</div></div>
+    <div class="warn" id="qwarn"></div>
+    <form class="inp" id="af"><input id="ainp" maxlength="300" placeholder="답변 입력" autocomplete="off" aria-label="답변" disabled><button id="asend" disabled>답변</button></form>
+  </div>
+</section>
+
+<section class="pane mod" id="paneMod" hidden>
+  <div class="modwrap">
+    <h2>신고 확인</h2>
+    <p class="mute">서로 다른 사람의 신고가 <b>3건 이상</b> 쌓인 글만 여기에 올라와요. 같은 사람이 여러 번 신고해도 1건으로 세요. 이 화면은 운영자에게만 보여요.</p>
+    <ul class="mlist" id="mlist"></ul>
+    <p class="mute" id="mlow"></p>
+  </div>
+</section>
+</div>
+
+<style>
+dialog{border:0;border-radius:18px;padding:18px;background:var(--card);color:var(--ink);width:min(94vw,420px);max-height:90dvh}
+dialog::backdrop{background:rgb(15 25 40/.45)}
+dialog h3{margin:0 0 8px;font-size:18px;font-weight:800}
+dialog label{display:block;font-size:13px;color:var(--mute);font-weight:600;margin:10px 0 4px}
+dialog input[type=text],dialog select,dialog textarea{width:100%;border:1px solid var(--line);border-radius:12px;padding:9px 12px;background:var(--soft);font-size:16px;min-height:44px}
+dialog textarea{min-height:110px;resize:vertical}
+.rad label{display:flex;gap:8px;align-items:center;min-height:36px;margin:0;color:var(--ink);font-size:14px;font-weight:500}
+.lr{display:grid;grid-template-columns:minmax(0,1fr) auto minmax(0,1fr);gap:6px;align-items:end}
+.lr .x{padding-bottom:11px;font-weight:800;color:var(--pink)}
+.chk{display:flex!important;gap:8px;align-items:center;color:var(--ink)!important;font-weight:500!important}
+.row{display:flex;gap:6px;justify-content:flex-end;margin-top:14px}
+.row button{border-radius:12px;padding:0 16px;font-weight:700;background:var(--soft)}
+.row .ok{background:var(--main);color:#fff}
+.err{color:#e0524f;font-size:12px;min-height:1em;margin:6px 0 0}
+.pv{font-size:12px;color:var(--mute);background:var(--soft);border-radius:10px;padding:8px 10px;margin:8px 0 0}
+.pv:empty{display:none}
+.pv b{color:var(--ink)}
+.blist{list-style:none;padding:0;margin:10px 0 0;display:grid;gap:6px}
+.blist li{display:flex;align-items:center;justify-content:space-between;gap:8px;background:var(--soft);border-radius:10px;padding:4px 4px 4px 10px;font-size:14px}
+.blist small{display:block;color:var(--mute);font-size:11px}
+.blist button{min-height:34px;padding:0 10px;color:var(--pink);font-weight:700}
+</style>
+<dialog id="mk"><form id="mkf">
+  <h3>방 만들기</h3>
+  <label for="mt">방 제목</label><input type="text" id="mt" maxlength="30" placeholder="예: 이번 이벤트 같이 달려요">
+  <label for="mc">카테고리</label><select id="mc"></select>
+  <div id="mcp" hidden><div class="lr"><div><label for="ml">왼</label><select id="ml" class="cs"></select></div><span class="x">×</span><div><label for="mr">오</label><select id="mr" class="cs"></select></div></div></div>
+  <p class="err" id="mkerr"></p>
+  <div class="row"><button type="button" data-close>취소</button><button class="ok">만들기</button></div>
+</form></dialog>
+<dialog id="cp"><form id="cpf">
+  <h3>CP 차단</h3>
+  <div class="lr"><div><label for="bl">왼</label><select id="bl" class="cs"></select></div><span class="x">×</span><div><label for="br">오</label><select id="br" class="cs"></select></div></div>
+  <label class="chk"><input type="checkbox" id="brev"> 왼오 반대(리버스)도 같이 차단</label>
+  <p class="pv" id="pv"></p>
+  <p class="err" id="cperr"></p>
+  <div class="row" style="margin-top:4px"><button class="ok">차단 추가</button></div>
+  <ul class="blist" id="blist"></ul>
+  <div class="row"><button type="button" data-close>닫기</button></div>
+</form></dialog>
+<dialog id="ask"><form id="askf">
+  <h3>질문하기</h3>
+  <label for="qt">제목</label><input type="text" id="qt" maxlength="40" placeholder="예: 이벤트 포인트 효율 좋은 곡 뭐예요?">
+  <label for="qb">내용</label><textarea id="qb" maxlength="500" placeholder="궁금한 내용을 자세히 적어 주세요"></textarea>
+  <p class="err" id="askerr"></p>
+  <div class="row"><button type="button" data-close>취소</button><button class="ok">올리기</button></div>
+</form></dialog>
+<dialog id="bk"><form id="bkf">
+  <h3>차단하시겠어요?</h3>
+  <p style="margin:0;font-size:14px"><b id="bkName"></b> 님을 차단하면 이 사람의 메시지와 답변이 흐리게 가려져요. 가려진 자리의 '차단 취소'를 누르면 언제든 다시 볼 수 있어요.</p>
+  <div class="row"><button type="button" data-close>취소</button><button class="ok" style="background:#e0524f">차단</button></div>
+</form></dialog>
+<dialog id="rp"><form id="rpf">
+  <h3>신고하기</h3>
+  <div class="rad" id="reasons"></div>
+  <div class="row"><button type="button" data-close>취소</button><button class="ok">신고</button></div>
+</form></dialog>
+<script type="module" src="/app.js"></script>
+</body>
+</html>

@@ -49,6 +49,8 @@ nav button span{font-size:12px;color:var(--orange);margin-inline-start:4px}
 .sec span{color:var(--pink)}
 .srch{padding:10px 12px 0}
 .srch input{width:100%;border:1px solid var(--line);border-radius:12px;padding:8px 14px;font-size:16px;background:var(--card);min-height:42px}
+.nk{display:inline-block;background:hsl(var(--h) 85% 86%);color:hsl(var(--h) 55% 24%);border-radius:999px;padding:1px 8px;font-weight:700;font-size:12px;line-height:1.5}
+.me .nk{font-size:13px}
 .mhint{font-size:12px;color:var(--mute);margin:4px 0 0}
 .items{list-style:none;margin:0;padding:0 12px 12px;display:grid;gap:6px;overflow-y:auto;align-content:start}
 .items>li>button{width:100%;display:grid;grid-template-columns:auto minmax(0,1fr) auto;gap:4px 10px;align-items:center;text-align:start;background:var(--card);border:1px solid var(--line);border-radius:14px;padding:10px 12px}
@@ -356,8 +358,8 @@ document.querySelectorAll('[data-close]').forEach(b => b.onclick = e => e.target
 function updatePill() {
   $('mePill').classList.toggle('ok', !!me);
   if (!me) { $('nlabel').textContent = '로그인 중…'; $('nick').textContent = ''; return; }
-  if (tab === 'qna') { $('nlabel').textContent = '질문방'; $('nick').textContent = me.qnaNick; return; }
-  if (tab === 'chat' && cur && roomMe) { $('nlabel').textContent = '이 방'; $('nick').textContent = roomMe.nick; return; }
+  if (tab === 'qna') { $('nlabel').textContent = '질문방'; $('nick').innerHTML = nk(me.qnaNick); return; }
+  if (tab === 'chat' && cur && roomMe) { $('nlabel').textContent = '이 방'; $('nick').innerHTML = nk(roomMe.nick); return; }
   $('nlabel').textContent = '방마다 닉네임이 달라요'; $('nick').textContent = '';
 }
 
@@ -384,6 +386,9 @@ function renderRooms() {
     + (hid ? `<li class="empty">CP 차단으로 숨긴 방 ${hid}개</li>` : '');
   $('cpCount').textContent = cpBlocks.length || '';
 }
+// 닉네임마다 파스텔 색: 닉네임 글자로 색을 정해서, 같은 방에선 같은 색 · 다른 방(다른 닉네임)에선 다른 색
+const nickHue = n => { let h = 7; for (const c of String(n)) h = (h * 31 + c.charCodeAt(0)) % 360; return h; };
+const nk = n => `<span class="nk" style="--h:${nickHue(n)}">${esc(n)}</span>`;
 // 방 검색: 제목 글자, 카테고리, 캐릭터 이름·줄임말, CP 표기(호쿠스바·ㅎㅋㅅㅂ·호쿠토x스바루)로 찾기
 function roomMatch(r, q) {
   q = q.trim().toLowerCase(); if (!q) return true;
@@ -445,7 +450,7 @@ function renderMsgs(toBottom) {
     const mine = roomMe && m.aid === roomMe.aid, t = `m:${cur}:${m.id}`;
     const cpx = !mine && cpText(m.text), bl = !mine && blocks.has(m.aid);
     const body = m.hidden ? '운영자가 가린 메시지예요' : cpx ? '차단한 CP 언급이 있어 가려진 메시지예요' : esc(m.text);
-    return `<div class="msg${mine ? ' mine' : ''}${m.hidden || cpx ? ' hid' : ''}${bl ? ' blk' : ''}"><div class="who">${esc(m.nick)}${mine ? '' : repBtn(t) + blkBtn(m.aid, m.nick)}</div><div class="bub">${body}</div></div>`;
+    return `<div class="msg${mine ? ' mine' : ''}${m.hidden || cpx ? ' hid' : ''}${bl ? ' blk' : ''}"><div class="who">${nk(m.nick)}${mine ? '' : repBtn(t) + blkBtn(m.aid, m.nick)}</div><div class="bub">${body}</div></div>`;
   }).join('') : '<div class="sys">아직 채팅이 없어요. 첫 메시지를 남겨 보세요</div>';
   if (near) log.scrollTop = log.scrollHeight;
 }
@@ -515,7 +520,7 @@ function renderQ() {
   $('openCnt').textContent = open || '';
   $('qchips').innerHTML = [['전체', qs.length], ['미해결', open], ['해결', qs.length - open]].map(([c, n]) => `<button data-q="${c}" aria-pressed="${c === qf}">${c} ${n}</button>`).join('');
   const list = sortedQs().filter(q => !cpText(q.title + ' ' + q.body));
-  $('qlist').innerHTML = list.length ? list.map(q => `<li><button data-qid="${q.id}" aria-current="${q.id === qcur}" class="${q.solved ? 'done' : ''}">${badge(q)}<span class="t">${esc(q.title)}</span><span class="n">답변 ${q.answers}</span><span class="s">${esc(q.nick)}${q.mine ? ' (나)' : ''} · ${ago(q.at)}</span></button></li>`).join('') : '<li class="empty">질문이 없어요</li>';
+  $('qlist').innerHTML = list.length ? list.map(q => `<li><button data-qid="${q.id}" aria-current="${q.id === qcur}" class="${q.solved ? 'done' : ''}">${badge(q)}<span class="t">${esc(q.title)}</span><span class="n">답변 ${q.answers}</span><span class="s">${nk(q.nick)}${q.mine ? ' (나)' : ''} · ${ago(q.at)}</span></button></li>`).join('') : '<li class="empty">질문이 없어요</li>';
 }
 async function openQ(id) { qcur = id; try { qdetail = await api('/api/questions/' + id); } catch (e) { qdetail = null; $('qwarn').textContent = e.message; } renderQ(); renderQd(); }
 function renderQd() {
@@ -524,8 +529,8 @@ function renderQd() {
   if (!q) return;
   $('qtitle').innerHTML = `질문<small>${q.solved ? '해결된 질문이에요' : '답변을 기다리고 있어요'}</small>`;
   const qt = 'q:' + q.id;
-  $('qbody').innerHTML = `<div class="q"><div class="meta">${badge(q)}<span>${esc(q.nick)}${q.mine ? ' (나)' : ''} · ${ago(q.at)}</span>${q.mine ? '' : reported.has(qt) ? '<span>신고함</span>' : `<button class="sm" data-rep="${qt}" style="min-height:24px;padding:0 6px;font-weight:500;color:var(--mute)">신고</button>`}</div><h3>${esc(q.title)}</h3><p>${esc(q.body)}</p>${q.mine ? (q.solved ? '<button class="reopen" id="reopen">해결 취소</button>' : '<button class="solve" id="solve">해결됐어요</button>') : ''}</div>
-  <p class="ah">답변 ${q.answers.length}개</p>${q.answers.map(a => { const cpx = !a.mine && cpText(a.text), bl = !a.mine && blocks.has(a.aid); return `<div class="ans${cpx ? ' hid' : ''}${bl ? ' blk' : ''}"><div class="who">${esc(a.nick)}${a.mine ? ' (나)' : ''} · ${ago(a.at)}${a.mine ? '' : repBtn('a:' + a.id) + blkBtn(a.aid, a.nick)}</div><p>${cpx ? '차단한 CP 언급이 있어 가려진 답변이에요' : esc(a.text)}</p></div>`; }).join('') || '<div class="sys">아직 답변이 없어요. 첫 답변을 남겨 주세요</div>'}`;
+  $('qbody').innerHTML = `<div class="q"><div class="meta">${badge(q)}<span>${nk(q.nick)}${q.mine ? ' (나)' : ''} · ${ago(q.at)}</span>${q.mine ? '' : reported.has(qt) ? '<span>신고함</span>' : `<button class="sm" data-rep="${qt}" style="min-height:24px;padding:0 6px;font-weight:500;color:var(--mute)">신고</button>`}</div><h3>${esc(q.title)}</h3><p>${esc(q.body)}</p>${q.mine ? (q.solved ? '<button class="reopen" id="reopen">해결 취소</button>' : '<button class="solve" id="solve">해결됐어요</button>') : ''}</div>
+  <p class="ah">답변 ${q.answers.length}개</p>${q.answers.map(a => { const cpx = !a.mine && cpText(a.text), bl = !a.mine && blocks.has(a.aid); return `<div class="ans${cpx ? ' hid' : ''}${bl ? ' blk' : ''}"><div class="who">${nk(a.nick)}${a.mine ? ' (나)' : ''} · ${ago(a.at)}${a.mine ? '' : repBtn('a:' + a.id) + blkBtn(a.aid, a.nick)}</div><p>${cpx ? '차단한 CP 언급이 있어 가려진 답변이에요' : esc(a.text)}</p></div>`; }).join('') || '<div class="sys">아직 답변이 없어요. 첫 답변을 남겨 주세요</div>'}`;
   const s = $('solve'), ro = $('reopen');
   if (s) s.onclick = async () => { await api(`/api/questions/${q.id}/solve`, { method: 'POST', body: {} }); await loadQs(); openQ(q.id); };
   if (ro) ro.onclick = async () => { await api(`/api/questions/${q.id}/reopen`, { method: 'POST', body: {} }); await loadQs(); openQ(q.id); };

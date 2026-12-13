@@ -11,7 +11,7 @@ binding = "ASSETS"
 [[d1_databases]]
 binding = "DB"
 database_name = "ansta-chat"
-database_id = "여기에-D1-데이터베이스-ID"   # Cloudflare에서 D1 만든 뒤 나오는 ID
+database_id = "5ca32953-8c52-4c5e-8201-1d707bba44c1"   # Cloudflare에서 D1 만든 뒤 나오는 ID
 
 [[durable_objects.bindings]]
 name = "ROOMS"

@@ -3,13 +3,13 @@
 /* D1 데이터베이스 구조 (이미 만들어져 있어요. 새로 만들 때만 D1 Console에 붙여넣기)
 -- 앙스타 수다방 D1 데이터베이스 구조
 CREATE TABLE IF NOT EXISTS users(uid TEXT PRIMARY KEY, email TEXT, created_at INTEGER, banned INTEGER DEFAULT 0, prefs TEXT DEFAULT '{}');
-CREATE TABLE IF NOT EXISTS rooms(id TEXT PRIMARY KEY, title TEXT, cat TEXT, cp_l TEXT, cp_r TEXT, owner TEXT, created_at INTEGER, last_at INTEGER, owner_ip TEXT);
+CREATE TABLE IF NOT EXISTS rooms(id TEXT PRIMARY KEY, title TEXT, cat TEXT, cp_l TEXT, cp_r TEXT, owner TEXT, created_at INTEGER, last_at INTEGER, owner_ip TEXT, pinned INTEGER DEFAULT 0);
 CREATE INDEX IF NOT EXISTS rooms_last ON rooms(last_at);
 CREATE TABLE IF NOT EXISTS room_nicks(room_id TEXT, uid TEXT, nick TEXT, PRIMARY KEY(room_id, uid), UNIQUE(room_id, nick));
 CREATE TABLE IF NOT EXISTS recent(uid TEXT, room_id TEXT, at INTEGER, PRIMARY KEY(uid, room_id));
 CREATE TABLE IF NOT EXISTS blocks(uid TEXT, aid TEXT, PRIMARY KEY(uid, aid));
-CREATE TABLE IF NOT EXISTS questions(id INTEGER PRIMARY KEY AUTOINCREMENT, uid TEXT, nick TEXT, title TEXT, body TEXT, at INTEGER, solved INTEGER DEFAULT 0, solved_at INTEGER, hidden INTEGER DEFAULT 0);
-CREATE TABLE IF NOT EXISTS answers(id INTEGER PRIMARY KEY AUTOINCREMENT, qid INTEGER, uid TEXT, nick TEXT, text TEXT, at INTEGER, hidden INTEGER DEFAULT 0);
+CREATE TABLE IF NOT EXISTS questions(id INTEGER PRIMARY KEY AUTOINCREMENT, uid TEXT, nick TEXT, title TEXT, body TEXT, at INTEGER, solved INTEGER DEFAULT 0, solved_at INTEGER, hidden INTEGER DEFAULT 0, admin INTEGER DEFAULT 0);
+CREATE TABLE IF NOT EXISTS answers(id INTEGER PRIMARY KEY AUTOINCREMENT, qid INTEGER, uid TEXT, nick TEXT, text TEXT, at INTEGER, hidden INTEGER DEFAULT 0, admin INTEGER DEFAULT 0);
 CREATE INDEX IF NOT EXISTS answers_q ON answers(qid);
 CREATE TABLE IF NOT EXISTS reports(target TEXT, reporter TEXT, author TEXT, reason TEXT, snapshot TEXT, place TEXT, at INTEGER, PRIMARY KEY(target, reporter));
 CREATE INDEX IF NOT EXISTS reports_author ON reports(author);
@@ -95,6 +95,8 @@ const CATS = ['잡담', '트친사귀기', 'CP'];
 
 
 const DAY = 24 * 60 * 60 * 1000;
+// 운영자가 쓴 글은 닉네임 대신 '운영자'로 표시돼요
+const ADMIN_NICK = '운영자', ADMIN_AID = 'operator-admin01';
 const REPORT_LIMIT = 3; // 서로 다른 사람의 신고가 이만큼 쌓이면 운영자에게 올라감
 
 // ───────── 작은 도구들 ─────────
@@ -193,7 +195,7 @@ async function api(req, env, url) {
       env.DB.prepare('SELECT prefs FROM users WHERE uid=?').bind(uid).first(),
       env.DB.prepare('SELECT target FROM reports WHERE reporter=?').bind(uid).all(),
     ]);
-    const meRes = json({ qnaNick: await nickFor(env, 'qna', uid), recent: recent.results, blocks: blocks.results.map(r => r.aid),
+    const meRes = json({ qnaNick: admin ? ADMIN_NICK : await nickFor(env, 'qna', uid), recent: recent.results, blocks: blocks.results.map(r => r.aid),
       prefs: JSON.parse(prefs?.prefs || '{}'), reported: reported.results.map(r => r.target), admin });
     if (cookieTk !== token) meRes.headers.set('x-set-token', token); // 기존 사용자도 쿠키에 저장
     return meRes;
@@ -219,7 +221,7 @@ async function api(req, env, url) {
 
   // 채팅방 목록 / 만들기
   if (path === '/api/rooms' && method === 'GET') {
-    const r = await env.DB.prepare('SELECT id,title,cat,cp_l,cp_r,last_at,created_at FROM rooms ORDER BY MAX(last_at, created_at) DESC LIMIT 200').all();
+    const r = await env.DB.prepare('SELECT id,title,cat,cp_l,cp_r,last_at,created_at,pinned FROM rooms ORDER BY MAX(last_at, created_at) DESC LIMIT 200').all();
     return json(r.results);
   }
   if (path === '/api/rooms' && method === 'POST') {
@@ -246,22 +248,22 @@ async function api(req, env, url) {
     const recentCount = await env.DB.prepare('SELECT COUNT(*) c FROM rooms WHERE owner=? AND created_at>?').bind(uid, Date.now() - DAY).first();
     if (recentCount.c >= 10 && !admin) return fail('방은 하루에 10개까지 만들 수 있어요.');
     const id = crypto.randomUUID().slice(0, 12), now = Date.now();
-    await env.DB.prepare('INSERT INTO rooms(id,title,cat,cp_l,cp_r,owner,created_at,last_at,owner_ip) VALUES(?,?,?,?,?,?,?,?,?)').bind(id, clean(title), cat, l, r, uid, now, now, ip).run();
-    return json({ id, title: clean(title), cat, cp_l: l, cp_r: r, last_at: now, created_at: now });
+    await env.DB.prepare('INSERT INTO rooms(id,title,cat,cp_l,cp_r,owner,created_at,last_at,owner_ip,pinned) VALUES(?,?,?,?,?,?,?,?,?,?)').bind(id, clean(title), cat, l, r, uid, now, now, ip, admin ? 1 : 0).run();
+    return json({ id, title: clean(title), cat, cp_l: l, cp_r: r, last_at: now, created_at: now, pinned: admin ? 1 : 0 });
   }
   // 채팅방 실시간 연결 (WebSocket) → Durable Object로 넘김
   if ((m = path.match(/^\/api\/rooms\/([\w-]+)\/ws$/))) {
     const room = await env.DB.prepare('SELECT id FROM rooms WHERE id=?').bind(m[1]).first();
     if (!room) return fail('없는 방이에요.', 404);
     const headers = new Headers(req.headers);
-    headers.set('x-uid', uid); headers.set('x-nick', await nickFor(env, m[1], uid));
-    headers.set('x-aid', await authorId(env, uid, m[1])); headers.set('x-room', m[1]);
+    headers.set('x-uid', uid); headers.set('x-nick', admin ? ADMIN_NICK : await nickFor(env, m[1], uid));
+    headers.set('x-aid', admin ? ADMIN_AID : await authorId(env, uid, m[1])); headers.set('x-room', m[1]);
     return env.ROOMS.get(env.ROOMS.idFromName(m[1])).fetch(new Request(req.url, { headers }));
   }
 
   // 질문방 (질문·답변은 자동 삭제되지 않음)
   if (path === '/api/questions' && method === 'GET') {
-    const r = await env.DB.prepare(`SELECT q.id,q.nick,q.title,q.body,q.at,q.solved,q.solved_at,q.uid=? AS mine,
+    const r = await env.DB.prepare(`SELECT q.id,q.nick,q.title,q.body,q.at,q.solved,q.solved_at,q.admin,q.uid=? AS mine,
       (SELECT COUNT(*) FROM answers a WHERE a.qid=q.id AND a.hidden=0) AS answers FROM questions q WHERE q.hidden=0 ORDER BY q.at DESC LIMIT 300`).bind(uid).all();
     return json(r.results);
   }
@@ -269,15 +271,15 @@ async function api(req, env, url) {
     const title = String(body.title || '').trim().slice(0, 40), text = String(body.body || '').trim().slice(0, 500);
     if (!title || !text) return fail('제목과 내용을 모두 적어 주세요.');
     const ce = contactError(title + ' ' + text); if (ce) return fail(ce);
-    const r = await env.DB.prepare('INSERT INTO questions(uid,nick,title,body,at) VALUES(?,?,?,?,?) RETURNING id')
-      .bind(uid, await nickFor(env, 'qna', uid), clean(title), clean(text), Date.now()).first();
+    const r = await env.DB.prepare('INSERT INTO questions(uid,nick,title,body,at,admin) VALUES(?,?,?,?,?,?) RETURNING id')
+      .bind(uid, admin ? ADMIN_NICK : await nickFor(env, 'qna', uid), clean(title), clean(text), Date.now(), admin ? 1 : 0).first();
     return json({ id: r.id });
   }
   if ((m = path.match(/^\/api\/questions\/(\d+)$/)) && method === 'GET') {
-    const q = await env.DB.prepare('SELECT id,uid,nick,title,body,at,solved,solved_at FROM questions WHERE id=? AND hidden=0').bind(m[1]).first();
+    const q = await env.DB.prepare('SELECT id,uid,nick,title,body,at,solved,solved_at,admin FROM questions WHERE id=? AND hidden=0').bind(m[1]).first();
     if (!q) return fail('없는 질문이에요.', 404);
-    const ans = await env.DB.prepare('SELECT id,uid,nick,text,at FROM answers WHERE qid=? AND hidden=0 ORDER BY at').bind(m[1]).all();
-    const out = async x => ({ ...x, uid: undefined, mine: x.uid === uid, aid: await authorId(env, x.uid, 'qna') });
+    const ans = await env.DB.prepare('SELECT id,uid,nick,text,at,admin FROM answers WHERE qid=? AND hidden=0 ORDER BY at').bind(m[1]).all();
+    const out = async x => ({ ...x, uid: undefined, mine: x.uid === uid, aid: x.admin ? ADMIN_AID : await authorId(env, x.uid, 'qna') });
     return json({ ...(await out(q)), answers: await Promise.all(ans.results.map(out)) });
   }
   if ((m = path.match(/^\/api\/questions\/(\d+)\/answers$/)) && method === 'POST') {
@@ -286,7 +288,7 @@ async function api(req, env, url) {
     const ce = contactError(text); if (ce) return fail(ce);
     const q = await env.DB.prepare('SELECT id FROM questions WHERE id=? AND hidden=0').bind(m[1]).first();
     if (!q) return fail('없는 질문이에요.', 404);
-    await env.DB.prepare('INSERT INTO answers(qid,uid,nick,text,at) VALUES(?,?,?,?,?)').bind(m[1], uid, await nickFor(env, 'qna', uid), clean(text), Date.now()).run();
+    await env.DB.prepare('INSERT INTO answers(qid,uid,nick,text,at,admin) VALUES(?,?,?,?,?,?)').bind(m[1], uid, admin ? ADMIN_NICK : await nickFor(env, 'qna', uid), clean(text), Date.now(), admin ? 1 : 0).run();
     return json({ ok: true });
   }
   if ((m = path.match(/^\/api\/questions\/(\d+)\/(solve|reopen)$/)) && method === 'POST') {

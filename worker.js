@@ -342,7 +342,7 @@ async function api(req, env, url) {
       else if ((m = t.match(/^a:(\d+)$/))) await env.DB.prepare('DELETE FROM answers WHERE id=?').bind(m[1]).run();
       else if ((m = t.match(/^r:([\w-]+)$/))) {
         await env.DB.batch([env.DB.prepare('DELETE FROM rooms WHERE id=?').bind(m[1]), env.DB.prepare('DELETE FROM recent WHERE room_id=?').bind(m[1])]);
-        await env.ROOMS.get(env.ROOMS.idFromName(m[1])).fetch('https://do/wipe', { method: 'POST' });
+        await env.ROOMS.get(env.ROOMS.idFromName(m[1])).fetch('https://do/wipe?reason=' + encodeURIComponent(String(body.reason || '').trim().slice(0, 100)), { method: 'POST' });
       } else return fail('잘못된 요청이에요.');
       return json({ ok: true });
     }
@@ -390,7 +390,7 @@ export class ChatRoom extends DurableObject {
     }
     if (url.pathname === '/wipe') { // 방 삭제: 메시지 전부 지우고 접속자에게 알림
       this.sql.exec('DELETE FROM messages');
-      this.broadcast({ type: 'gone' });
+      this.broadcast({ type: 'gone', reason: url.searchParams.get('reason') || '' });
       for (const ws of this.ctx.getWebSockets()) { try { ws.close(1000, 'room deleted'); } catch { } }
       return new Response('ok');
     }

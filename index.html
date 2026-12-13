@@ -434,18 +434,21 @@ function enter(id) {
   $('app').dataset.v = 'detail';
   roomHeader(r); renderRooms(); renderMsgs(); updatePill(); connect();
 }
-function roomGone(id) {
+function roomGone(id, reason) {
   rooms = rooms.filter(x => x.id !== id); recent = recent.filter(x => x.room_id !== id);
-  if (cur === id) { cur = null; if (ws) { ws.onclose = null; ws.close(); } $('rtitle').textContent = '삭제된 방이에요'; $('log').innerHTML = '<div class="sys">운영자가 이 방을 삭제했어요</div>'; $('app').dataset.v = 'list'; }
+  if (cur === id) { cur = null; if (ws) { ws.onclose = null; ws.close(); } $('rtitle').textContent = '삭제된 방이에요'; $('log').innerHTML = '<div class="sys">운영자가 이 방을 삭제했어요' + (reason ? `<br>사유: ${esc(reason)}` : '') + '</div>'; $('app').dataset.v = 'list'; }
   renderRooms(); updatePill();
 }
 $('rtitle').onclick = e => { const b = e.target.closest('[data-adel]'); if (b) adminDelete(b.dataset.adel); };
 async function adminDelete(t) {
   const what = t[0] === 'r' ? '이 방을 통째로' : t[0] === 'q' ? '이 질문과 답변 전부를' : '이 글을';
   if (!confirm(`${what} 삭제할까요? 되돌릴 수 없어요.`)) return;
+  // 방 삭제는 사유를 적을 수 있어요 (비워도 돼요). 방에 있던 사람들에게 보여요
+  let reason = '';
+  if (t[0] === 'r') { const r = prompt('삭제 사유를 적어 주세요 (비워 두면 사유 없이 삭제돼요)', ''); if (r === null) return; reason = r.trim(); }
   try {
-    await api('/api/admin/delete', { method: 'POST', body: { target: t } });
-    if (t[0] === 'r') roomGone(t.slice(2));
+    await api('/api/admin/delete', { method: 'POST', body: { target: t, reason } });
+    if (t[0] === 'r') roomGone(t.slice(2), reason);
     else if (t[0] === 'q') { qdetail = null; qcur = null; $('qbody').innerHTML = '<div class="sys">질문을 삭제했어요</div>'; $('app').dataset.v = 'list'; loadQs(); }
     else if (t[0] === 'a') { openQ(qdetail.id); loadQs(); }
   } catch (e) { alert(e.message); }
@@ -463,7 +466,7 @@ function connect() {
     if (d.type === 'init') { roomMe = d.me; msgs = d.msgs; wsRetry = 0; updatePill(); renderMsgs(true); }
     if (d.type === 'msg') { msgs.push(d.msg); if (msgs.length > 300) msgs.shift(); renderMsgs(); }
     if (d.type === 'del') { msgs = msgs.filter(x => x.id !== d.id); renderMsgs(); }
-    if (d.type === 'gone') { roomGone(id); return; }
+    if (d.type === 'gone') { roomGone(id, d.reason); return; }
     if (d.type === 'hide') { const m = msgs.find(x => x.id === d.id); if (m) { m.hidden = true; m.text = ''; renderMsgs(); } }
     if (d.type === 'error') $('warn').textContent = d.text;
     if (d.type === 'online') { online = d.n; const r = rooms.find(x => x.id === id); if (r) roomHeader(r); }

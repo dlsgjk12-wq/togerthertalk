@@ -453,7 +453,7 @@ function enter(id) {
 }
 function roomGone(id, reason, by) {
   rooms = rooms.filter(x => x.id !== id); recent = recent.filter(x => x.room_id !== id);
-  if (cur === id) { cur = null; if (ws) { ws.onclose = null; ws.close(); } $('rtitle').textContent = '삭제된 방이에요'; $('log').innerHTML = '<div class="sys">' + (by === 'owner' ? '방을 만든 사람이 이 방을 삭제했어요' : '운영자가 이 방을 삭제했어요') + (reason ? `<br>사유: ${esc(reason)}` : '') + '</div>'; $('app').dataset.v = 'list'; }
+  if (cur === id) { cur = null; if (ws) { ws.onclose = null; ws.close(); } $('rtitle').textContent = '삭제된 방이에요'; $('log').innerHTML = '<div class="sys">' + (by === 'owner' ? '방을 만든 사람이 이 방을 삭제했어요' : by === 'auto' ? '12시간 동안 대화가 없어서 방이 정리됐어요' : '운영자가 이 방을 삭제했어요') + (reason ? `<br>사유: ${esc(reason)}` : '') + '</div>'; $('app').dataset.v = 'list'; }
   renderRooms(); updatePill();
 }
 $('rtitle').onclick = async e => {

@@ -155,11 +155,12 @@ async function nickFor(env, roomId, uid) {
 
 // ───────── API ─────────
 export default {
-  // 1시간마다: 하루 넘게 채팅이 없는 방 정리 (운영자 방·기본 방은 남김)
+  // 1시간마다: 12시간 동안 채팅이 없는 방 정리 (운영자 방·기본 방은 남김). 채팅 24시간 삭제는 그대로
   async scheduled(event, env) {
-    const old = (await env.DB.prepare("SELECT id FROM rooms WHERE pinned=0 AND owner<>'system' AND last_at<? ORDER BY last_at LIMIT 200").bind(Date.now() - DAY).all()).results;
+    const old = (await env.DB.prepare("SELECT id FROM rooms WHERE pinned=0 AND owner<>'system' AND last_at<? ORDER BY last_at LIMIT 200").bind(Date.now() - 12 * 3600e3).all()).results;
     for (const { id } of old) {
       await env.DB.batch([env.DB.prepare('DELETE FROM rooms WHERE id=?').bind(id), env.DB.prepare('DELETE FROM recent WHERE room_id=?').bind(id), env.DB.prepare('DELETE FROM room_nicks WHERE room_id=?').bind(id)]);
+      await env.ROOMS.get(env.ROOMS.idFromName(id)).fetch('https://do/wipe?by=auto', { method: 'POST' }); // 방에 남아 있던 사람에게 안내
     }
     if (old.length) dropCache('rooms');
   },

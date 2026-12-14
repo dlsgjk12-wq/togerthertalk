@@ -107,6 +107,7 @@ const listCache = { rooms: { at: 0, data: null }, qs: { at: 0, data: null } };
 const dropCache = k => { listCache[k].at = 0; };
 // 운영자가 쓴 글은 닉네임 대신 '운영자'로 표시돼요
 const ADMIN_NICK = '운영자', ADMIN_AID = 'operator-admin01';
+const internalReqs = new WeakSet();
 const REPORT_LIMIT = 3; // 서로 다른 사람의 신고가 이만큼 쌓이면 운영자에게 올라감
 
 // ───────── 작은 도구들 ─────────
@@ -194,8 +195,10 @@ async function api(req, env, url) {
   const s = await readSession(env, token);
   if (!s) return fail('로그인이 필요해요.', 401);
   const uid = s.uid, admin = s.admin === true;
-  const banned = await env.DB.prepare('SELECT banned FROM users WHERE uid=?').bind(uid).first();
-  if (!banned || banned.banned) return fail('이용이 정지된 계정이에요.', 403);
+  if (!internalReqs.has(req)) { // 첫 화면(init) 안의 내부 요청은 이미 확인했으니 건너뜀
+    const banned = await env.DB.prepare('SELECT banned FROM users WHERE uid=?').bind(uid).first();
+    if (!banned || banned.banned) return fail('이용이 정지된 계정이에요.', 403);
+  }
   const body = method === 'GET' ? {} : await req.json().catch(() => ({}));
   // 글이 바뀌는 요청이면 저장해 둔 목록을 버리고 새로 읽게 함
   if (method !== 'GET' && path.startsWith('/api/questions')) dropCache('qs');
@@ -204,7 +207,7 @@ async function api(req, env, url) {
 
   // 처음 열 때 필요한 정보(내 정보·방 목록·질문 목록)를 요청 한 번에
   if (path === '/api/init') {
-    const sub = p => { const u = new URL(p, url); return api(new Request(u, { headers: req.headers }), env, u); };
+    const sub = p => { const u = new URL(p, url), r = new Request(u, { headers: req.headers }); internalReqs.add(r); return api(r, env, u); };
     const [meR, roomsR, qsR] = await Promise.all([sub('/api/me'), sub('/api/rooms'), sub('/api/questions')]);
     const out = json({ me: await meR.json(), rooms: await roomsR.json(), questions: await qsR.json() });
     const tk = meR.headers.get('x-set-token'); if (tk) out.headers.set('x-set-token', tk);
@@ -480,17 +483,22 @@ export class ChatRoom extends DurableObject {
     const err = contactError(text);
     if (err) return ws.send(JSON.stringify({ type: 'error', text: err }));
     if (Date.now() - me.last < 800) return ws.send(JSON.stringify({ type: 'error', text: '조금 천천히 보내 주세요.' }));
-    me.last = Date.now(); ws.serializeAttachment(me);
-    const banned = await this.env.DB.prepare('SELECT banned FROM users WHERE uid=?').bind(me.uid).first();
-    if (!banned || banned.banned) return ws.send(JSON.stringify({ type: 'error', text: '이용이 정지된 계정이에요.' }));
     const now = Date.now();
+    me.last = now;
+    // 정지 여부는 5분에 한 번만 데이터베이스에서 확인
+    if (now - (me.bannedAt || 0) > 5 * 60e3) {
+      const banned = await this.env.DB.prepare('SELECT banned FROM users WHERE uid=?').bind(me.uid).first();
+      if (!banned || banned.banned) { ws.serializeAttachment(me); return ws.send(JSON.stringify({ type: 'error', text: '이용이 정지된 계정이에요.' })); }
+      me.bannedAt = now;
+    }
     const row = this.sql.exec('INSERT INTO messages(uid,aid,nick,text,at) VALUES(?,?,?,?,?) RETURNING *', me.uid, me.aid, me.nick, clean(text), now).one();
     this.broadcast({ type: 'msg', msg: this.pub(row) });
-    // 채팅을 친 방만 '최근 참여'에 남김
-    await this.env.DB.batch([
-      this.env.DB.prepare('INSERT INTO recent(uid,room_id,at) VALUES(?,?,?) ON CONFLICT(uid,room_id) DO UPDATE SET at=excluded.at').bind(me.uid, me.room, now),
-      this.env.DB.prepare('UPDATE rooms SET last_at=? WHERE id=?').bind(now, me.room),
-    ]);
+    // 데이터베이스 쓰기 줄이기: '최근 참여'는 한 사람당 10분에 한 번, '방 마지막 채팅 시간'은 방마다 5분에 한 번만 저장
+    const writes = [];
+    if (now - (me.recentAt || 0) > 10 * 60e3) { writes.push(this.env.DB.prepare('INSERT INTO recent(uid,room_id,at) VALUES(?,?,?) ON CONFLICT(uid,room_id) DO UPDATE SET at=excluded.at').bind(me.uid, me.room, now)); me.recentAt = now; }
+    if (now - (this.roomAt || 0) > 5 * 60e3) { writes.push(this.env.DB.prepare('UPDATE rooms SET last_at=? WHERE id=?').bind(now, me.room)); this.roomAt = now; }
+    ws.serializeAttachment(me);
+    if (writes.length) await this.env.DB.batch(writes);
     if (!(await this.ctx.storage.getAlarm())) await this.ctx.storage.setAlarm(now + 3600e3);
   }
   async webSocketClose() { this.broadcast({ type: 'online', n: Math.max(0, this.ctx.getWebSockets().length - 1) }); }

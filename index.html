@@ -353,7 +353,7 @@ async function adminLogin() {
 
 async function start() {
   try {
-    const init = await api('/api/init'); me = init.me; rooms = init.rooms; qs = init.questions;
+    const init = await api('/api/init'); me = init.me; rooms = init.rooms; qs = init.questions; qsLoadedAt = Date.now();
   } catch { return; }
   cpBlocks = me.prefs.cpBlocks || []; rebuild(); words = me.prefs.words || []; $('wdCount').textContent = words.length || '';
   blocks = new Set(me.blocks); reported = new Set(me.reported); recent = me.recent;
@@ -368,7 +368,7 @@ function setTab(t) {
   ['Chat', 'Qna', 'Mod'].forEach(n => { $('tab' + n).setAttribute('aria-selected', t === n.toLowerCase()); $('pane' + n).hidden = t !== n.toLowerCase(); });
   $('app').dataset.v = 'list'; updatePill();
   if (t === 'mod') loadReports();
-  if (t === 'qna') loadQs();
+  if (t === 'qna' && Date.now() - qsLoadedAt > 90e3) loadQs(); // 1분 반 안에 다시 누르면 받아둔 목록 사용
 }
 $('tabChat').onclick = () => setTab('chat'); $('tabQna').onclick = () => setTab('qna'); $('tabMod').onclick = () => setTab('mod');
 document.querySelectorAll('[data-back]').forEach(b => b.onclick = () => { $('app').dataset.v = 'list'; });
@@ -586,7 +586,8 @@ $('cpf').onsubmit = e => {
 $('blist').onclick = e => { const b = e.target.closest('[data-un]'); if (b) { cpBlocks.splice(+b.dataset.un, 1); saveCp(); } };
 
 // ───── 질문방 ─────
-async function loadQs() { try { qs = await api('/api/questions'); renderQ(); } catch { } }
+let qsLoadedAt = 0;
+async function loadQs() { try { qs = await api('/api/questions'); qsLoadedAt = Date.now(); renderQ(); } catch { } }
 function sortedQs() {
   const open = qs.filter(q => !q.solved).sort((a, b) => b.at - a.at);
   const done = qs.filter(q => q.solved).sort((a, b) => a.solved_at - b.solved_at); // 방금 해결된 질문이 맨 아래

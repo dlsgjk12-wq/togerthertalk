@@ -418,7 +418,7 @@ function roomMatch(r, q) {
   q = q.trim().toLowerCase(); if (!q) return true;
   const qn = q.replace(/\s/g, '');
   if (r.title.toLowerCase().replace(/\s/g, '').includes(qn) || ('#' + r.cat).toLowerCase().includes(qn)) return true;
-  if (r.cp_l && blockRe({ l: r.cp_l, r: r.cp_r, rev: true }).test(q)) return true; // CP로 검색
+  if (r.cp_l && blockRe({ l: r.cp_l, r: r.cp_r, rev: false }).test(q)) return true; // CP로 검색: 왼·오 순서 그대로만 (리버스는 안 나옴)
   // 캐릭터 하나로 검색 (호쿠토, 호쿠, 히다카, ㅎㅋ …) + 형제처럼 같은 성(사쿠마 → 레이·리츠)
   const chars = new Set([...(OWN[qn] || []), ...Object.keys(FAM).filter(g => FAM[g] === qn)]);
   for (const g of chars) {

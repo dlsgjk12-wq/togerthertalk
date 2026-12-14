@@ -21,6 +21,13 @@ INSERT OR IGNORE INTO rooms(id,title,cat,owner,created_at,last_at) VALUES
  ('story-talk','스토리 감상 나눠요','잡담','system',0,0),
  ('twt-friends','같이 트친해요','트친사귀기','system',0,0);
 CREATE TABLE IF NOT EXISTS settings(k TEXT PRIMARY KEY, v TEXT);
+-- 읽기를 줄이는 목차(인덱스)
+CREATE INDEX IF NOT EXISTS reports_reporter ON reports(reporter);
+CREATE INDEX IF NOT EXISTS rooms_owner ON rooms(owner);
+CREATE INDEX IF NOT EXISTS rooms_pinned ON rooms(pinned);
+CREATE INDEX IF NOT EXISTS recent_room ON recent(room_id);
+CREATE INDEX IF NOT EXISTS questions_uid ON questions(uid);
+CREATE INDEX IF NOT EXISTS questions_at ON questions(at);
 */
 import { DurableObject } from 'cloudflare:workers';
 
@@ -94,6 +101,10 @@ const CATS = ['잡담', '트친사귀기', 'CP'];
 
 
 const DAY = 24 * 60 * 60 * 1000;
+// 방 목록·질문 목록을 30초 동안 서버에 저장해 두고 같이 씀 → 데이터베이스 읽기를 크게 줄임
+const LIST_TTL = 30 * 1000;
+const listCache = { rooms: { at: 0, data: null }, qs: { at: 0, data: null } };
+const dropCache = k => { listCache[k].at = 0; };
 // 운영자가 쓴 글은 닉네임 대신 '운영자'로 표시돼요
 const ADMIN_NICK = '운영자', ADMIN_AID = 'operator-admin01';
 const REPORT_LIMIT = 3; // 서로 다른 사람의 신고가 이만큼 쌓이면 운영자에게 올라감
@@ -144,6 +155,15 @@ async function nickFor(env, roomId, uid) {
 
 // ───────── API ─────────
 export default {
+  // 1시간마다: 12시간 동안 채팅이 없는 방 정리 (운영자 방·기본 방은 남김). 채팅 24시간 삭제는 그대로
+  async scheduled(event, env) {
+    const old = (await env.DB.prepare("SELECT id FROM rooms WHERE pinned=0 AND owner<>'system' AND last_at<? ORDER BY last_at LIMIT 200").bind(Date.now() - 12 * 3600e3).all()).results;
+    for (const { id } of old) {
+      await env.DB.batch([env.DB.prepare('DELETE FROM rooms WHERE id=?').bind(id), env.DB.prepare('DELETE FROM recent WHERE room_id=?').bind(id), env.DB.prepare('DELETE FROM room_nicks WHERE room_id=?').bind(id)]);
+      await env.ROOMS.get(env.ROOMS.idFromName(id)).fetch('https://do/wipe?by=auto', { method: 'POST' }); // 방에 남아 있던 사람에게 안내
+    }
+    if (old.length) dropCache('rooms');
+  },
   async fetch(req, env) {
     const url = new URL(req.url);
     if (!url.pathname.startsWith('/api/')) return env.ASSETS.fetch(req); // index.html은 정적 파일로 (무료·요청 수에 안 들어감)
@@ -177,6 +197,9 @@ async function api(req, env, url) {
   const banned = await env.DB.prepare('SELECT banned FROM users WHERE uid=?').bind(uid).first();
   if (!banned || banned.banned) return fail('이용이 정지된 계정이에요.', 403);
   const body = method === 'GET' ? {} : await req.json().catch(() => ({}));
+  // 글이 바뀌는 요청이면 저장해 둔 목록을 버리고 새로 읽게 함
+  if (method !== 'GET' && path.startsWith('/api/questions')) dropCache('qs');
+  if (method !== 'GET' && path.startsWith('/api/admin/')) { dropCache('qs'); dropCache('rooms'); }
   let m;
 
   // 처음 열 때 필요한 정보(내 정보·방 목록·질문 목록)를 요청 한 번에
@@ -228,8 +251,17 @@ async function api(req, env, url) {
 
   // 채팅방 목록 / 만들기
   if (path === '/api/rooms' && method === 'GET') {
-    const r = await env.DB.prepare('SELECT id,title,cat,cp_l,cp_r,last_at,created_at,pinned,owner=? AS mine FROM rooms ORDER BY MAX(last_at, created_at) DESC LIMIT 200').bind(uid).all();
-    return json(r.results);
+    const c = listCache.rooms;
+    if (!c.data || Date.now() - c.at > LIST_TTL) {
+      // 목차(인덱스)를 타서 최근 200개 + 운영자 고정 방만 읽음
+      const [top, pins] = await Promise.all([
+        env.DB.prepare('SELECT id,title,cat,cp_l,cp_r,last_at,created_at,pinned FROM rooms ORDER BY last_at DESC LIMIT 200').all(),
+        env.DB.prepare('SELECT id,title,cat,cp_l,cp_r,last_at,created_at,pinned FROM rooms WHERE pinned=1').all(),
+      ]);
+      const seen = new Set(); c.data = [...pins.results, ...top.results].filter(r => !seen.has(r.id) && seen.add(r.id)); c.at = Date.now();
+    }
+    const mine = new Set((await env.DB.prepare('SELECT id FROM rooms WHERE owner=?').bind(uid).all()).results.map(r => r.id));
+    return json(c.data.map(r => ({ ...r, mine: mine.has(r.id) ? 1 : 0 })));
   }
   if (path === '/api/rooms' && method === 'POST') {
     const title = String(body.title || '').trim().slice(0, 30), cat = body.cat;
@@ -256,6 +288,7 @@ async function api(req, env, url) {
     if (recentCount.c >= 10 && !admin) return fail('방은 하루에 10개까지 만들 수 있어요.');
     const id = crypto.randomUUID().slice(0, 12), now = Date.now();
     await env.DB.prepare('INSERT INTO rooms(id,title,cat,cp_l,cp_r,owner,created_at,last_at,owner_ip,pinned) VALUES(?,?,?,?,?,?,?,?,?,?)').bind(id, clean(title), cat, l, r, uid, now, now, ip, admin ? 1 : 0).run();
+    dropCache('rooms');
     return json({ id, title: clean(title), cat, cp_l: l, cp_r: r, last_at: now, created_at: now, pinned: admin ? 1 : 0, mine: 1 });
   }
   // 방 만든 사람이 자기 방 지우기
@@ -263,7 +296,7 @@ async function api(req, env, url) {
     const room = await env.DB.prepare('SELECT owner FROM rooms WHERE id=?').bind(m[1]).first();
     if (!room) return fail('없는 방이에요.', 404);
     if (room.owner !== uid) return fail('방을 만든 사람만 지울 수 있어요.', 403);
-    await env.DB.batch([env.DB.prepare('DELETE FROM rooms WHERE id=?').bind(m[1]), env.DB.prepare('DELETE FROM recent WHERE room_id=?').bind(m[1])]);
+    await env.DB.batch([env.DB.prepare('DELETE FROM rooms WHERE id=?').bind(m[1]), env.DB.prepare('DELETE FROM recent WHERE room_id=?').bind(m[1]), env.DB.prepare('DELETE FROM room_nicks WHERE room_id=?').bind(m[1])]); dropCache('rooms');
     await env.ROOMS.get(env.ROOMS.idFromName(m[1])).fetch('https://do/wipe?by=owner', { method: 'POST' });
     return json({ ok: true });
   }
@@ -279,9 +312,14 @@ async function api(req, env, url) {
 
   // 질문방 (질문·답변은 자동 삭제되지 않음)
   if (path === '/api/questions' && method === 'GET') {
-    const r = await env.DB.prepare(`SELECT q.id,q.nick,q.title,q.body,q.at,q.solved,q.solved_at,q.admin,q.uid=? AS mine,
-      (SELECT COUNT(*) FROM answers a WHERE a.qid=q.id AND a.hidden=0) AS answers FROM questions q WHERE q.hidden=0 ORDER BY q.at DESC LIMIT 300`).bind(uid).all();
-    return json(r.results);
+    const c = listCache.qs;
+    if (!c.data || Date.now() - c.at > LIST_TTL) {
+      c.data = (await env.DB.prepare(`SELECT q.id,q.nick,q.title,q.body,q.at,q.solved,q.solved_at,q.admin,
+        (SELECT COUNT(*) FROM answers a WHERE a.qid=q.id AND a.hidden=0) AS answers FROM questions q WHERE q.hidden=0 ORDER BY q.at DESC LIMIT 300`).all()).results;
+      c.at = Date.now();
+    }
+    const mine = new Set((await env.DB.prepare('SELECT id FROM questions WHERE uid=?').bind(uid).all()).results.map(r => r.id));
+    return json(c.data.map(q => ({ ...q, mine: mine.has(q.id) ? 1 : 0 })));
   }
   if (path === '/api/questions' && method === 'POST') {
     const title = String(body.title || '').trim().slice(0, 40), text = String(body.body || '').trim().slice(0, 500);
@@ -359,7 +397,7 @@ async function api(req, env, url) {
       else if ((m = t.match(/^q:(\d+)$/))) await env.DB.batch([env.DB.prepare('DELETE FROM answers WHERE qid=?').bind(m[1]), env.DB.prepare('DELETE FROM questions WHERE id=?').bind(m[1])]);
       else if ((m = t.match(/^a:(\d+)$/))) await env.DB.prepare('DELETE FROM answers WHERE id=?').bind(m[1]).run();
       else if ((m = t.match(/^r:([\w-]+)$/))) {
-        await env.DB.batch([env.DB.prepare('DELETE FROM rooms WHERE id=?').bind(m[1]), env.DB.prepare('DELETE FROM recent WHERE room_id=?').bind(m[1])]);
+        await env.DB.batch([env.DB.prepare('DELETE FROM rooms WHERE id=?').bind(m[1]), env.DB.prepare('DELETE FROM recent WHERE room_id=?').bind(m[1]), env.DB.prepare('DELETE FROM room_nicks WHERE room_id=?').bind(m[1])]); dropCache('rooms');
         await env.ROOMS.get(env.ROOMS.idFromName(m[1])).fetch('https://do/wipe?reason=' + encodeURIComponent(String(body.reason || '').trim().slice(0, 100)), { method: 'POST' });
       } else return fail('잘못된 요청이에요.');
       return json({ ok: true });

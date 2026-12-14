@@ -24,3 +24,7 @@ class_name = "ChatRoom"
 [[migrations]]
 tag = "v1"
 new_sqlite_classes = ["ChatRoom"]
+
+# 1시간마다 빈 방 정리
+[triggers]
+crons = ["17 * * * *"]
